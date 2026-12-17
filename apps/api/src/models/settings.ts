@@ -17,6 +17,8 @@ const settingsSchema = new Schema(
       address: String,
       officeHours: String,
     },
+    /** Who gets staff alerts (new booking, receipt uploaded, Hajj form). */
+    staffAlerts: { mobiles: [String], emails: [String] },
     company: {
       name: { type: String, default: 'Hujjaj Umrah Booking (Pvt) Ltd' },
       licenceNo: String,

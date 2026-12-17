@@ -1,7 +1,10 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
-import { ActivityLogModel, BankAccountModel, CurrencyRateModel, PriceLevelModel, UserModel } from '../../models/index.js';
+import { ActivityLogModel, BankAccountModel, CurrencyRateModel, NotificationModel, NotificationTemplateModel, PriceLevelModel, UserModel } from '../../models/index.js';
+import { allDefaults, EVENT_LABELS } from '../../lib/templates.js';
+import { providers } from '../../lib/providers.js';
+import { notify } from '../../lib/notify.js';
 import { getSettings } from '../../models/settings.js';
 import { ah, notFound } from '../../lib/errors.js';
 import { requireStaff } from '../../lib/auth.js';
@@ -27,6 +30,9 @@ settingsRouter.patch('/settings', requireStaff('rates'), ah(async (req, res) => 
     maxSeatHoldHours: z.number().min(2).optional(),
     balanceDueDaysBeforeDeparture: z.number().int().min(0).optional(),
     contact: z.object({ phone: z.string(), whatsapp: z.string(), email: z.string(), address: z.string(), officeHours: z.string() }).partial().optional(),
+    company: z.object({ name: z.string().min(2), licenceNo: z.string(), ntn: z.string() }).partial().optional(),
+    staffAlerts: z.object({ mobiles: z.array(z.string()).max(10), emails: z.array(z.email()).max(10) }).partial().optional(),
+    voucherNotes: z.string().max(3000).optional(),
   }).parse(req.body);
   const s = await getSettings();
   const before = s.toObject();
@@ -68,4 +74,46 @@ settingsRouter.post('/staff', requireStaff('admin'), ah(async (req, res) => {
 
 settingsRouter.get('/activity', requireStaff('admin'), ah(async (_req, res) => {
   res.json({ activity: await ActivityLogModel.find().sort({ at: -1 }).limit(200).populate('staff', 'name').lean() });
+}));
+
+// ------------------------------------------------------------------ Notifications
+
+/** Every template: the saved wording where staff changed it, otherwise the default. */
+settingsRouter.get('/notification-templates', requireStaff('admin'), ah(async (_req, res) => {
+  const saved = await NotificationTemplateModel.find().lean();
+  const p = providers();
+  res.json({
+    events: EVENT_LABELS,
+    providers: { whatsapp: p.whatsapp.ready, sms: p.sms.ready, email: p.email.ready, push: p.push.ready },
+    templates: allDefaults().map((d) => {
+      const s = saved.find((x) => x.event === d.event && x.channel === d.channel);
+      return s ? { ...d, subject: s.subject, body: s.body, active: s.active, edited: true } : { ...d, active: true, edited: false };
+    }),
+  });
+}));
+
+settingsRouter.put('/notification-templates', requireStaff('admin'), ah(async (req, res) => {
+  const body = z.object({ event: z.string(), channel: z.enum(['whatsapp', 'sms', 'email', 'push', 'staff']), subject: z.string().max(200).optional(), body: z.string().min(3).max(2000), active: z.boolean().default(true) }).parse(req.body);
+  const t = await NotificationTemplateModel.findOneAndUpdate({ event: body.event, channel: body.channel }, body, { upsert: true, returnDocument: 'after' });
+  await audit(req, 'update', 'notification_template', t._id, undefined, body);
+  res.json({ template: t });
+}));
+
+settingsRouter.delete('/notification-templates', requireStaff('admin'), ah(async (req, res) => {
+  const body = z.object({ event: z.string(), channel: z.string() }).parse(req.body);
+  await NotificationTemplateModel.deleteOne({ event: body.event, channel: body.channel } as Record<string, unknown>);
+  await audit(req, 'reset', 'notification_template', undefined, undefined, body);
+  res.json({ ok: true });
+}));
+
+settingsRouter.get('/notifications', requireStaff('admin'), ah(async (req, res) => {
+  const status = z.enum(['queued', 'sent', 'failed', 'skipped']).optional().parse(req.query.status);
+  res.json({ notifications: await NotificationModel.find(status ? { status } : {}).sort({ createdAt: -1 }).limit(200).lean() });
+}));
+
+/** Send a test message to check a provider. */
+settingsRouter.post('/notifications/test', requireStaff('admin'), ah(async (req, res) => {
+  const body = z.object({ mobile: z.string().optional(), email: z.email().optional() }).parse(req.body);
+  await notify('otp', { mobile: body.mobile ? normaliseMobile(body.mobile) : undefined, email: body.email, userId: req.user!.id }, { code: '123456' });
+  res.json({ queued: true });
 }));

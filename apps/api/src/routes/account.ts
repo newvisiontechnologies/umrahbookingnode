@@ -3,7 +3,7 @@ import { Router, type Request } from 'express';
 import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
 import { z } from 'zod';
-import { AgentModel, BankAccountModel, BookingModel, HajjRegistrationModel, InvoiceModel, OtpModel, PaymentModel, UserModel, VoucherModel } from '../models/index.js';
+import { AgentModel, BankAccountModel, BookingModel, HajjRegistrationModel, InvoiceModel, OtpModel, PaymentModel, PushTokenModel, UserModel, VoucherModel } from '../models/index.js';
 import { config } from '../config.js';
 import { invoicePdf, receiptPdf, voucherPdf } from '../services/documents.js';
 import { sendPdf } from './admin/documents.js';
@@ -87,6 +87,19 @@ accountRouter.post('/bookings/:id/payments', ...customerOrAgent, receipts.single
   res.status(201).json({ payment: p });
 }));
 
+/** The app registers its Expo push token after login. */
+accountRouter.post('/push-token', requireAuth, ah(async (req, res) => {
+  const body = z.object({ token: z.string().regex(/^(Exponent|Expo)PushToken\[.+\]$/), platform: z.enum(['ios', 'android', 'web']).optional() }).parse(req.body);
+  await PushTokenModel.updateOne({ token: body.token }, { $set: { user: req.user!.id, platform: body.platform } }, { upsert: true });
+  res.json({ ok: true });
+}));
+
+accountRouter.delete('/push-token', requireAuth, ah(async (req, res) => {
+  const { token } = z.object({ token: z.string() }).parse(req.body ?? {});
+  await PushTokenModel.deleteOne({ token, user: req.user!.id });
+  res.json({ ok: true });
+}));
+
 accountRouter.patch('/profile', requireAuth, ah(async (req, res) => {
   const body = z.object({ name: z.string().min(2).optional(), email: z.email().optional() }).parse(req.body);
   const u = await UserModel.findByIdAndUpdate(req.user!.id, body, { returnDocument: 'after' }).lean();
@@ -112,7 +125,7 @@ accountRouter.post('/agents/register', agentDocs.fields([{ name: 'logo', maxCoun
     logo: storedPath('agents', files.logo?.[0]),
     documents: (files.documents ?? []).map((f) => ({ name: f.originalname, file: storedPath('agents', f) })),
   });
-  await notify('agent_approved', {}, { agencyName: agent.agencyName, pending: true }, { staff: true, channels: [] });
+  await notify('agent_registered', {}, { agencyName: agent.agencyName }, { staff: true, channels: [] });
   res.status(201).json({ status: agent.status, message: 'Thank you. Our team will review your documents and contact you.' });
 }));
 

@@ -4,14 +4,18 @@
  */
 import { connectDb, disconnectDb } from '../db.js';
 import { expireHolds } from '../services/bookings.js';
-import { NotificationModel } from '../models/index.js';
+import { balanceReminders, completeTrips, sendQueued } from '../services/notifications.js';
 
 await connectDb();
 try {
   const expired = await expireHolds();
-  // Sending through WhatsApp, SMS and email providers is added once accounts are set up.
-  const queued = await NotificationModel.countDocuments({ status: 'queued' });
-  console.log(JSON.stringify({ at: new Date().toISOString(), expired, queuedNotifications: queued }));
+  const now = new Date();
+  // Reminders and trip completion once an hour is plenty.
+  const hourly = now.getUTCMinutes() === 0;
+  const reminders = hourly ? await balanceReminders() : 0;
+  const completed = hourly ? await completeTrips() : 0;
+  const sent = await sendQueued();
+  console.log(JSON.stringify({ at: now.toISOString(), expired, reminders, completed, ...sent }));
 } finally {
   await disconnectDb();
 }

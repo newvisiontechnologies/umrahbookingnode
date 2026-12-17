@@ -180,7 +180,7 @@ export async function createBooking(input: BookingInput, user: AuthUser, extra: 
     if (ticket && holdUntil) {
       await SeatHoldModel.create([{ ticket: ticket._id, booking: booking._id, seats, heldUntil: holdUntil }], { session });
     }
-    await notify('booking_received', { mobile: booking.contact?.mobile ?? undefined, email: booking.contact?.email ?? undefined }, { ref: booking.ref, totalPkr: booking.totalPkr }, { staff: true });
+    await notify('booking_received', { mobile: booking.contact?.mobile ?? undefined, email: booking.contact?.email ?? undefined, userId: String(user.id) }, { ref: booking.ref, totalPkr: booking.totalPkr, name: booking.contact?.name }, { staff: true });
     return booking;
   });
 }
@@ -213,7 +213,7 @@ export async function changeStatus(bookingId: string, to: BookingStatus, by: str
     if (['rejected', 'cancelled', 'expired'].includes(to)) await releaseSeats(b._id, session);
     if (to === 'confirmed') await SeatHoldModel.updateMany({ booking: b._id, status: 'held' }, { $set: { status: 'sold' } }, { session });
     await b.save({ session });
-    const to_ = { mobile: b.contact?.mobile ?? undefined, email: b.contact?.email ?? undefined };
+    const to_ = { mobile: b.contact?.mobile ?? undefined, email: b.contact?.email ?? undefined, userId: String(b.user) };
     if (to === 'accepted') await notify('booking_accepted', to_, { ref: b.ref, totalPkr: b.totalPkr, minAdvancePkr: b.minAdvancePkr });
     if (to === 'rejected') await notify('booking_rejected', to_, { ref: b.ref, reason: note });
     if (to === 'expired') await notify('booking_expired', to_, { ref: b.ref });
@@ -241,7 +241,7 @@ export async function verifyPayment(paymentId: string, by: string) {
       await SeatHoldModel.updateMany({ booking: b._id, status: 'held' }, { $set: { status: 'sold' } }, { session });
     }
     await b.save({ session });
-    await notify('payment_verified', { mobile: b.contact?.mobile ?? undefined, email: b.contact?.email ?? undefined }, { ref: b.ref, amountPkr: p.amountPkr, balancePkr: b.totalPkr - b.paidPkr });
+    await notify('payment_verified', { mobile: b.contact?.mobile ?? undefined, email: b.contact?.email ?? undefined, userId: String(b.user) }, { ref: b.ref, amountPkr: p.amountPkr, balancePkr: b.totalPkr - b.paidPkr });
     return { payment: p, booking: b };
   });
 }

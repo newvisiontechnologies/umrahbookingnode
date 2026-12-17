@@ -20,8 +20,32 @@ export const NotificationModel = model(
     to: String,
     template: { type: String, required: true },
     data: Schema.Types.Mixed,
-    status: { type: String, enum: ['queued', 'sent', 'failed'], default: 'queued', index: true },
+    /** skipped = the provider for this channel is not set up yet. */
+    status: { type: String, enum: ['queued', 'sent', 'failed', 'skipped'], default: 'queued', index: true },
+    attempts: { type: Number, default: 0 },
     error: String,
     sentAt: Date,
+  }, { timestamps: true }),
+);
+
+/** Message templates for WhatsApp, SMS, email and app push, editable in the dashboard. */
+export const NotificationTemplateModel = model(
+  'NotificationTemplate',
+  new Schema({
+    event: { type: String, required: true },
+    channel: { type: String, enum: ['whatsapp', 'sms', 'email', 'push', 'staff'], required: true },
+    subject: String,
+    body: { type: String, required: true },
+    active: { type: Boolean, default: true },
+  }, { timestamps: true }).index({ event: 1, channel: 1 }, { unique: true }),
+);
+
+/** Expo push tokens of the mobile app, one per device. */
+export const PushTokenModel = model(
+  'PushToken',
+  new Schema({
+    user: { type: Types.ObjectId, ref: 'User', required: true, index: true },
+    token: { type: String, required: true, unique: true },
+    platform: { type: String, enum: ['ios', 'android', 'web'] },
   }, { timestamps: true }),
 );

@@ -1,9 +1,9 @@
 import { NotificationModel } from '../models/index.js';
 
 /**
- * Notification events (spec: Notifications). Messages are queued here and sent
- * by the every-minute job, through the WhatsApp, SMS and email providers once
- * they are configured. Until then they are only logged.
+ * Notification events (spec: Notifications). Each one is queued here, once per
+ * channel, and sent by the every-minute job (services/notifications.ts), so a
+ * slow provider never slows down a booking.
  */
 export type NotifyEvent =
   | 'otp'
@@ -17,8 +17,12 @@ export type NotifyEvent =
   | 'document_uploaded'
   | 'agent_approved'
   | 'agent_rejected'
+  | 'agent_registered'
   | 'hajj_received'
-  | 'booking_expired';
+  | 'booking_expired'
+  | 'vendor_cost_changed'
+  | 'vendor_item_added'
+  | 'vendor_account';
 
 export interface Recipient {
   mobile?: string;
@@ -27,11 +31,13 @@ export interface Recipient {
   userId?: string;
 }
 
-export async function notify(event: NotifyEvent, to: Recipient, data: Record<string, unknown> = {}, opts: { staff?: boolean; channels?: ('whatsapp' | 'sms' | 'email')[] } = {}) {
-  const channels = opts.channels ?? ['whatsapp', 'sms', 'email'];
+export type SendChannel = 'whatsapp' | 'sms' | 'email' | 'push';
+
+export async function notify(event: NotifyEvent, to: Recipient, data: Record<string, unknown> = {}, opts: { staff?: boolean; channels?: SendChannel[] } = {}) {
+  const channels = opts.channels ?? ['whatsapp', 'sms', 'email', 'push'];
   const docs = [];
   for (const ch of channels) {
-    const addr = ch === 'email' ? to.email : to.mobile;
+    const addr = ch === 'email' ? to.email : ch === 'push' ? to.userId : to.mobile;
     if (addr) docs.push({ channel: ch, to: addr, template: event, data });
   }
   if (opts.staff) docs.push({ channel: 'staff', template: event, data });

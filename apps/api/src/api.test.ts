@@ -237,6 +237,27 @@ d('Umrah booking API', async () => {
     expect(b!.totalPkr).toBe(480000);
   });
 
+  it('queued notifications are sent through the providers, using edited templates', async () => {
+    const { setProviders } = await import('./lib/providers.js');
+    const { sendQueued, balanceReminders } = await import('./services/notifications.js');
+    const out: { ch: string; to: string; body: string }[] = [];
+    const fake = (ch: string) => ({ ready: true, send: async (to: string, body: string) => { out.push({ ch, to, body }); } });
+    setProviders({ whatsapp: fake('whatsapp'), sms: fake('sms'), email: fake('email'), push: { ready: true, send: async () => {} } });
+    const ed = await request(app).put('/v1/admin/notification-templates').set(admin()).send({ event: 'payment_verified', channel: 'sms', body: 'Paid {{amountPkr}} for {{ref}}' });
+    expect(ed.status).toBe(200);
+    await M.NotificationModel.updateMany({}, { status: 'sent' });
+    await M.NotificationModel.create({ channel: 'sms', to: '+923001234567', template: 'payment_verified', data: { ref: 'UB-TEST', amountPkr: 200000 } });
+    await M.NotificationModel.create({ channel: 'whatsapp', to: '+923001234567', template: 'booking_accepted', data: { ref: 'UB-TEST', totalPkr: 1000, minAdvancePkr: 300 } });
+    const r = await sendQueued();
+    expect(r.sent).toBe(2);
+    expect(out.find((o) => o.ch === 'sms')!.body).toBe('Paid PKR 200,000 for UB-TEST');
+    expect(out.find((o) => o.ch === 'whatsapp')!.body).toContain('at least PKR 300');
+
+    await M.BookingModel.updateOne({ _id: ids.booking }, { dueDate: '2000-01-01' });
+    expect(await balanceReminders()).toBe(1);
+    expect(await balanceReminders()).toBe(0);
+  });
+
   it('every staff action is logged', async () => {
     const r = await request(app).get('/v1/admin/activity').set(admin());
     expect(r.body.activity.length).toBeGreaterThan(5);

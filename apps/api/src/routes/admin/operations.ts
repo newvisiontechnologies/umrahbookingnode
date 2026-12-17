@@ -122,7 +122,7 @@ operationsRouter.post('/payments/:id/reject', requireStaff('payments'), ah(async
   p.rejectReason = reason;
   await p.save();
   const b = await BookingModel.findById(p.booking).lean();
-  await notify('payment_rejected', { mobile: b?.contact?.mobile ?? undefined, email: b?.contact?.email ?? undefined }, { ref: b?.ref, reason });
+  await notify('payment_rejected', { mobile: b?.contact?.mobile ?? undefined, email: b?.contact?.email ?? undefined, userId: b ? String(b.user) : undefined }, { ref: b?.ref, reason });
   await audit(req, 'payment:reject', 'payment', p._id, undefined, { reason });
   res.json({ payment: p });
 }));
@@ -143,7 +143,7 @@ operationsRouter.post('/agents/:id/status', requireStaff('agents'), ah(async (re
   if (body.priceLevel !== undefined) a.set('priceLevel', body.priceLevel);
   await a.save();
   await UserModel.updateOne({ _id: a.user }, { status: body.status === 'blocked' ? 'blocked' : 'active' });
-  if (body.status !== 'blocked') await notify(body.status === 'approved' ? 'agent_approved' : 'agent_rejected', { mobile: a.phone, email: a.email ?? undefined }, { agencyName: a.agencyName, reason: body.reason });
+  if (body.status !== 'blocked') await notify(body.status === 'approved' ? 'agent_approved' : 'agent_rejected', { mobile: a.phone, email: a.email ?? undefined, userId: String(a.user) }, { agencyName: a.agencyName, reason: body.reason });
   await audit(req, `agent:${body.status}`, 'agent', a._id, undefined, body);
   res.json({ agent: a });
 }));
