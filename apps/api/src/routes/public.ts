@@ -3,9 +3,9 @@ import { z } from 'zod';
 import { occupancyBreakdown, type Audience } from '@umrah/shared';
 import { AirlineModel, BankAccountModel, ExtraModel, HotelModel, PackageModel, TicketModel, VehicleModel } from '../models/index.js';
 import { getSettings } from '../models/settings.js';
-import { ah, notFound } from '../lib/errors.js';
+import { ah, badRequest, notFound } from '../lib/errors.js';
 import { audienceOf, optionalAuth } from '../lib/auth.js';
-import { day, objectId, quoteRequest, travellers } from '../lib/validate.js';
+import { day, objectId, quoteRequest, roomChoice, travellers } from '../lib/validate.js';
 import { currentFullRate, hotelOptions, ratePeriodsFor, roomConfigOf } from '../services/hotels.js';
 import { buildQuote, ticketFares } from '../services/quote.js';
 import { choiceStayCost } from '@umrah/shared';
@@ -116,6 +116,21 @@ publicRouter.get('/packages/:slug', ah(async (req, res) => {
     .lean();
   if (!p) throw notFound('Package');
   res.json({ package: { ...p, prices: pricesFor(p.prices, audienceOf(req)) }, seo: seoFor(p) });
+}));
+
+/** Quote for booking a package: room options per stay and, once chosen, the group total. */
+publicRouter.post('/packages/by-id/:id/quote', ah(async (req, res) => {
+  const body = z.object({ travellers, choices: z.array(roomChoice).optional() }).parse(req.body);
+  const p = await PackageModel.findOne({ _id: objectId.parse(req.params.id), status: 'published' }).lean();
+  if (!p) throw notFound('Package');
+  if (body.choices && body.choices.length !== p.stays.length) throw badRequest('Pick a room option for every hotel stay');
+  res.json(await buildQuote({
+    ticketId: String(p.ticket),
+    travellers: body.travellers,
+    stays: p.stays.map((s, i) => ({ city: s.city, hotelId: String(s.hotel), nights: s.nights, choice: body.choices?.[i] })),
+    visaType: p.visaType,
+    extraIds: (p.extras ?? []).map(String),
+  }, audienceOf(req)));
 }));
 
 type Prices = { customer?: unknown; agent?: unknown; levels?: Record<string, unknown> | Map<string, unknown> | null; fromPkr?: number | null } | null | undefined;

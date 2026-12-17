@@ -6,6 +6,7 @@
   "workspaces": ["packages/*", "apps/*"],
   "scripts": {
     "build": "npm run build -w @umrah/shared && npm run build -w @umrah/api",
+    "build:web": "npm run build -w @umrah/web",
     "test": "npm test -w @umrah/shared && npm test -w @umrah/api",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "dev:api": "npm run dev -w @umrah/api",

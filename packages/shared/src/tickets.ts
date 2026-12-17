@@ -1,4 +1,4 @@
-import { daysBetween, toDay } from './dates.js';
+import { daysBetween } from './dates.js';
 import { MIN_SEAT_HOLD_HOURS } from './constants.js';
 
 export interface TicketLeg {
@@ -8,6 +8,19 @@ export interface TicketLeg {
   to: string;
   departAt: string | Date;
   arriveAt: string | Date;
+}
+
+const SAUDI_AIRPORTS = new Set(['JED', 'MED', 'RUH', 'DMM', 'TIF', 'TUU', 'AHB', 'GIZ', 'YNB', 'ELQ', 'HAS', 'ULH']);
+
+/** UTC offset in hours at an airport: Saudi Arabia +3, Pakistan +5 (neither uses daylight saving). */
+export function airportUtcOffset(airport: string): number {
+  return SAUDI_AIRPORTS.has(airport.toUpperCase()) ? 3 : 5;
+}
+
+/** Calendar day of a flight time as seen at that airport (an early-morning ISB flight stays on its own date). */
+export function localDay(at: string | Date, airport: string): string {
+  const t = new Date(at).getTime() + airportUtcOffset(airport) * 3_600_000;
+  return new Date(t).toISOString().slice(0, 10);
 }
 
 function legsOf(legs: TicketLeg[], direction: TicketLeg['direction']) {
@@ -25,17 +38,19 @@ export function ticketSummary(legs: TicketLeg[]) {
   const arrival = out[out.length - 1]!;
   const homeLeg = back[0]!;
   const lastBack = back[back.length - 1]!;
-  const arrivalDate = toDay(arrival.arriveAt);
-  const returnDate = toDay(homeLeg.departAt);
+  const departDate = localDay(first.departAt, first.from);
+  const arrivalDate = localDay(arrival.arriveAt, arrival.to);
+  const returnDate = localDay(homeLeg.departAt, homeLeg.from);
+  const homeDate = localDay(lastBack.arriveAt, lastBack.to);
   return {
     departureCity: first.from,
     arrivalCity: arrival.to,
-    departDate: toDay(first.departAt),
+    departDate,
     arrivalDate,
     returnDate,
-    homeDate: toDay(lastBack.arriveAt),
-    /** e.g. 21 days, from first departure to final arrival home. */
-    durationDays: daysBetween(first.departAt, lastBack.arriveAt) + 1,
+    homeDate,
+    /** e.g. 15 days: departure day to arrival-home day, both counted. */
+    durationDays: daysBetween(departDate, homeDate) + 1,
     /** Nights for hotels: from landing in Saudi Arabia to the return flight. */
     hotelNights: Math.max(0, daysBetween(arrivalDate, returnDate)),
     sector: [first.from, ...out.map((l) => l.to)].join('-'),

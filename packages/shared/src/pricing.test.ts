@@ -124,6 +124,16 @@ describe('Tickets and stays', () => {
     expect(s.hotelNights).toBe(13);
     expect(s.arrivalCity).toBe('JED');
     expect(s.direct).toBe(true);
+    expect(s.durationDays).toBe(15);
+  });
+  it('uses the airport local date for early-morning flights', () => {
+    const s = ticketSummary([
+      { direction: 'out', flightNo: 'PK741', from: 'ISB', to: 'JED', departAt: '2027-01-10T03:40:00+05:00', arriveAt: '2027-01-10T07:10:00+03:00' },
+      { direction: 'return', flightNo: 'PK742', from: 'JED', to: 'ISB', departAt: '2027-01-24T18:15:00+03:00', arriveAt: '2027-01-25T01:30:00+05:00' },
+    ]);
+    expect(s.departDate).toBe('2027-01-10');
+    expect(s.hotelNights).toBe(14);
+    expect(s.homeDate).toBe('2027-01-25');
   });
   it('schedules Makkah 4 → Madinah 5 → Makkah 4 with 0 remaining', () => {
     const r = scheduleStays('2027-01-05', [
