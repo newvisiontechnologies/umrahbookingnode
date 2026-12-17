@@ -315,6 +315,40 @@ d('Umrah booking API', async () => {
     expect((await request(app).get('/v1/partner/statement').set(p2)).body.summary.owedPkr).toBe(0);
   });
 
+  it('reports run, filter and export; profit uses vendor costs', async () => {
+    const list = await request(app).get('/v1/admin/reports').set(admin());
+    expect(list.body.reports.length).toBe(13);
+    for (const r of list.body.reports) {
+      const out = await request(app).get(`/v1/admin/reports/${r.key}`).set(admin()).query({ from: '2026-01-01', to: '2027-12-31' });
+      expect(out.status, r.key).toBe(200);
+    }
+    const city = await request(app).get('/v1/admin/reports/travellers-by-city').set(admin()).query({ from: '2027-01-01', to: '2027-12-31' });
+    expect(city.body.rows.map((r: { city: string }) => r.city).sort()).toEqual(['ISB', 'LHE']);
+    const now = await request(app).get('/v1/admin/reports/people-in-makkah').set(admin()).query({ from: '2027-01-08' });
+    expect(now.body.totals.persons).toBe(2);
+    const profit = await request(app).get('/v1/admin/reports/profit').set(admin()).query({ from: '2026-01-01', to: '2027-12-31' });
+    const tk = profit.body.rows.find((r: { costPkr: number }) => r.costPkr === 120000);
+    expect(tk.profitPkr).toBe(20000);
+    const x = await request(app).get('/v1/admin/reports/sales?format=xlsx&group=agent').set(admin());
+    expect(x.headers['content-type']).toContain('spreadsheetml');
+    const p = await request(app).get('/v1/admin/reports/outstanding?format=pdf').set(admin());
+    expect(p.headers['content-type']).toContain('pdf');
+  });
+
+  it('Super Admin edits roles; customers can be found and blocked', async () => {
+    await request(app).put('/v1/admin/roles/visa_desk').set(admin()).send({ name: 'Visa desk', permissions: { operations: 'full', bookings: 'view' } }).expect(200);
+    await request(app).post('/v1/admin/staff').set(admin()).send({ name: 'Visa', mobile: '03000000009', role: 'visa_desk', password: 'visa-pass-123' }).expect(201);
+    const t = (await request(app).post('/v1/auth/login').send({ login: '03000000009', password: 'visa-pass-123' })).body.token;
+    expect((await request(app).get('/v1/admin/bookings').set('Authorization', `Bearer ${t}`)).status).toBe(200);
+    expect((await request(app).get('/v1/admin/payments').set('Authorization', `Bearer ${t}`)).status).toBe(403);
+    expect((await request(app).put('/v1/admin/roles/super_admin').set(admin()).send({ name: 'x', permissions: {} })).status).toBe(400);
+
+    const c = await request(app).get('/v1/admin/customers').set(admin()).query({ search: '1234567' });
+    expect(c.body.customers[0].bookings).toBeGreaterThan(0);
+    await request(app).put('/v1/admin/content').set(admin()).send({ aboutText: 'About us', banners: [{ title: 'Ramadan Umrah' }] }).expect(200);
+    expect((await request(app).get('/v1/settings')).body.content.banners[0].title).toBe('Ramadan Umrah');
+  });
+
   it('every staff action is logged', async () => {
     const r = await request(app).get('/v1/admin/activity').set(admin());
     expect(r.body.activity.length).toBeGreaterThan(5);

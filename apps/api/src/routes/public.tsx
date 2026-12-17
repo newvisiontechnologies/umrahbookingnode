@@ -1,4 +1,6 @@
+import path from 'node:path';
 import { Router } from 'express';
+import { config } from '../config.js';
 import { z } from 'zod';
 import { occupancyBreakdown, type Audience } from '@umrah/shared';
 import { AirlineModel, BankAccountModel, ExtraModel, HajjRegistrationModel, HotelModel, PackageModel, TicketModel, VehicleModel } from '../models/index.js';
@@ -23,8 +25,21 @@ const distanceBand = (b?: string) =>
 publicRouter.get('/settings', ah(async (_req, res) => {
   const s = await getSettings();
   const banks = await BankAccountModel.find({ active: true }).lean();
-  res.json({ sarToPkr: s.sarToPkr, minAdvancePercent: s.minAdvancePercent, standardAdvancePercent: s.standardAdvancePercent, contact: s.contact, bankAccounts: banks });
+  res.json({
+    sarToPkr: s.sarToPkr, minAdvancePercent: s.minAdvancePercent, standardAdvancePercent: s.standardAdvancePercent, contact: s.contact, bankAccounts: banks,
+    company: { name: s.company?.name, licenceNo: s.company?.licenceNo },
+    content: { banners: (s.content?.banners ?? []).filter((b) => b.active !== false), aboutText: s.content?.aboutText, hajjText: s.content?.hajjText, licences: s.content?.licences ?? [] },
+  });
 }));
+
+/** Public images uploaded in Website content (banners). */
+publicRouter.get('/media/:name', (req, res, next) => {
+  const name = String(req.params.name);
+  if (!/^[\w-]+\.(png|jpe?g|webp)$/i.test(name)) return next(notFound('Image'));
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  res.sendFile(path.resolve(config.uploadDir, 'public', name), (err) => err && next(notFound('Image')));
+});
 
 // ------------------------------------------------------------------ Hotels
 

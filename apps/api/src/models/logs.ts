@@ -49,3 +49,13 @@ export const PushTokenModel = model(
     platform: { type: String, enum: ['ios', 'android', 'web'] },
   }, { timestamps: true }),
 );
+
+/** Staff roles: edited built-in roles and new ones made by Super Admin. */
+export const RoleModel = model(
+  'Role',
+  new Schema({
+    key: { type: String, required: true, unique: true },
+    name: { type: String, required: true },
+    permissions: { type: Map, of: { type: String, enum: ['full', 'view', 'none'] } },
+  }, { timestamps: true }),
+);

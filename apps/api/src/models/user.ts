@@ -1,5 +1,5 @@
 import { Schema, model, type InferSchemaType, type HydratedDocument } from 'mongoose';
-import { STAFF_ROLES, USER_TYPES } from '@umrah/shared';
+import { USER_TYPES } from '@umrah/shared';
 
 const userSchema = new Schema(
   {
@@ -8,7 +8,8 @@ const userSchema = new Schema(
     email: { type: String, trim: true, lowercase: true, sparse: true },
     passwordHash: { type: String, select: false },
     type: { type: String, enum: USER_TYPES, required: true, default: 'customer' },
-    role: { type: String, enum: STAFF_ROLES },
+    /** A built-in role (super_admin, sales, accounts, operations, content) or one made by Super Admin. */
+    role: { type: String },
     status: { type: String, enum: ['active', 'blocked'], default: 'active' },
     lastLoginAt: Date,
   },

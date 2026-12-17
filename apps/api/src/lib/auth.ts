@@ -9,7 +9,7 @@ import { AgentModel, UserModel } from '../models/index.js';
 export interface AuthUser {
   id: string;
   type: UserType;
-  role?: StaffRole;
+  role?: StaffRole | string;
   name: string;
   mobile: string;
   agentId?: string;
@@ -87,7 +87,7 @@ export function requireStaff(area: Area) {
     const u = req.user;
     if (!u || u.type !== 'staff') return next(forbidden());
     const need = req.method === 'GET' ? 'view' : 'full';
-    return can(u.role, area, need) ? next() : next(forbidden());
+    can(u.role, area, need).then((ok) => (ok ? next() : next(forbidden())), next);
   };
 }
 
