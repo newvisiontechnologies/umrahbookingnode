@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { api, isLoggedIn } from '@/lib/api';
+import { api, isLoggedIn, openFile } from '@/lib/api';
 import { date, pkr, sar } from '@/lib/format';
 import type { RateCard, Ticket } from '@/lib/types';
 import { RateCards } from './Cards';
@@ -153,7 +153,7 @@ export function Calculator() {
               <div className="flex items-center justify-between border-t pt-3"><span>Group total</span><b className="text-2xl text-navy">{pkr(quote.group?.totalPkr)}</b></div>
               <div className="grid grid-cols-3 gap-2">
                 <button className="btn-primary" onClick={book} disabled={!quote.group}>Book now</button>
-                <button className="btn-outline" onClick={() => window.print()}>Download PDF</button>
+                <button className="btn-outline" onClick={() => openFile('/calculator/quote.pdf', { method: 'POST', body: JSON.stringify(request) }, 'umrah-package-quote.pdf').catch((e) => setError(e.message))}>Download PDF</button>
                 <button className="btn-outline" onClick={whatsapp}>WhatsApp</button>
               </div>
             </div>

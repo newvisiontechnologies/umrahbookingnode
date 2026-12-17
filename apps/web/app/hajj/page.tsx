@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { MultipartForm, type Field } from '@/components/MultipartForm';
+import { tryApi, type SiteContent } from '@/lib/api';
 export const metadata: Metadata = { title: 'Hajj 2028 Registration' };
 const F: Field[] = [
   { name: 'fullName', label: 'Full name (as in passport)', required: true },
@@ -27,13 +28,15 @@ const F: Field[] = [
   { name: 'cnicCopy', label: 'CNIC copy', type: 'file', accept: 'image/*,application/pdf' },
   { name: 'passportCopy', label: 'Passport copy', type: 'file', accept: 'image/*,application/pdf' },
 ];
-export default function Hajj() {
+export default async function Hajj() {
+  const s = await tryApi<{ content?: SiteContent }>('/settings');
   return (
     <div className="container-x py-8">
       <div className="rounded-2xl bg-gold p-4 font-semibold text-navy">Hajj 2027 bookings are full.</div>
       <h1 className="mt-6 text-3xl font-bold">Hajj 2028 registration</h1>
       <p className="mt-1 text-ink/70">Packages follow the Ministry rules. No fee is paid online; our team will contact you.</p>
-      <MultipartForm path="/me/hajj/register" fields={F} submit="Submit registration" done="Thank you. Your Hajj 2028 registration is received. Our team will contact you." />
+      {s?.content?.hajjText && <div className="card mt-4 whitespace-pre-line p-4 text-ink/80">{s.content.hajjText}</div>}
+      <MultipartForm path="/me/hajj/register" fields={F} submit="Submit registration" done="Thank you. Your Hajj 2028 registration is received. Our team will contact you. Keep your acknowledgement slip." link={{ key: 'acknowledgement', label: 'Download acknowledgement (PDF)' }} />
     </div>
   );
 }

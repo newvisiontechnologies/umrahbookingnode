@@ -1,11 +1,12 @@
 import Link from 'next/link';
-import { tryApi } from '@/lib/api';
+import { mediaUrl, tryApi, type SiteContent } from '@/lib/api';
 import type { Package, Ticket } from '@/lib/types';
 import { PackageCard, TicketRow } from '@/components/Cards';
 import { QuickSearch } from '@/components/QuickSearch';
 
 export default async function Home() {
-  const [pk, tk] = await Promise.all([tryApi<{ packages: Package[] }>('/packages'), tryApi<{ tickets: Ticket[] }>('/tickets')]);
+  const [pk, tk, st] = await Promise.all([tryApi<{ packages: Package[] }>('/packages'), tryApi<{ tickets: Ticket[] }>('/tickets'), tryApi<{ content?: SiteContent }>('/settings')]);
+  const banners = st?.content?.banners ?? [];
   return (
     <>
       <section className="relative overflow-hidden bg-navy text-white">
@@ -17,6 +18,17 @@ export default async function Home() {
           <QuickSearch />
         </div>
       </section>
+
+      {banners.length > 0 && (
+        <section className="container-x mt-8 flex snap-x gap-4 overflow-x-auto pb-2" aria-label="Offers">
+          {banners.map((b, i) => (
+            <a key={i} href={b.link || '#'} className="card relative min-w-[85%] snap-start overflow-hidden sm:min-w-[48%]">
+              {b.image && <img src={mediaUrl(b.image)} alt="" className="h-40 w-full object-cover sm:h-48" />}
+              {(b.title || b.subtitle) && <div className="p-4"><b className="text-navy">{b.title}</b>{b.subtitle && <p className="text-sm text-ink/70">{b.subtitle}</p>}</div>}
+            </a>
+          ))}
+        </section>
+      )}
 
       <section className="container-x mt-12">
         <div className="flex items-end justify-between"><h2 className="text-2xl font-bold">Featured Umrah packages</h2><Link href="/umrah-packages" className="text-sm font-semibold text-brand">View all</Link></div>

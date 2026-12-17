@@ -8,7 +8,8 @@ export function dateTime(d: string | Date) {
   const x = new Date(d);
   return x.toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Karachi' });
 }
-export function date(d: string | Date) {
+export function date(d?: string | Date | null) {
+  if (!d) return '';
   return new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' });
 }
 
