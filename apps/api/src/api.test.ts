@@ -171,6 +171,52 @@ d('Umrah booking API', async () => {
     expect(mine.body.booking.balancePkr).toBe(280000);
   });
 
+  it('staff issue the voucher; the customer downloads it and anyone can verify it', async () => {
+    const tr = await request(app).put(`/v1/me/bookings/${ids.booking}/travellers`).set(cust()).send({ travellers: [
+      { name: 'Ali Khan', type: 'adult', passportNo: 'AB1234567' }, { name: 'Sara Khan', type: 'adult', passportNo: 'CD7654321' },
+    ] });
+    expect(tr.status).toBe(200);
+    const draft = await request(app).get(`/v1/admin/bookings/${ids.booking}/voucher`).set(admin());
+    expect(draft.body.voucher.status).toBe('draft');
+    expect(draft.body.preview.hotels.map((h: { city: string }) => h.city)).toEqual(['makkah', 'madinah']);
+    expect(draft.body.preview.hotels[0].room).toBe('Double');
+    await request(app).put(`/v1/admin/bookings/${ids.booking}/voucher`).set(admin()).send({ pnr: 'ABC123', hotelConfirmations: [{ order: 0, confirmationNo: 'HC-1' }] });
+    const issued = await request(app).post(`/v1/admin/bookings/${ids.booking}/voucher/issue`).set(admin());
+    expect(issued.status).toBe(200);
+    expect(issued.body.voucher.no).toMatch(/^V-\d{4}-0001$/);
+    expect((await M.BookingModel.findById(ids.booking))!.status).toBe('voucher_issued');
+
+    const pdf = await request(app).get(`/v1/me/bookings/${ids.booking}/voucher.pdf`).set(cust()).buffer(true).parse((res, cb) => { const c: Buffer[] = []; res.on('data', (x: Buffer) => c.push(x)); res.on('end', () => cb(null, Buffer.concat(c))); });
+    expect(pdf.status).toBe(200);
+    expect((pdf.body as Buffer).subarray(0, 5).toString()).toBe('%PDF-');
+    fs.writeFileSync(path.join(os.tmpdir(), 'voucher-test.pdf'), pdf.body as Buffer);
+
+    const inv = await request(app).get(`/v1/me/bookings/${ids.booking}/invoice.pdf`).set(cust());
+    expect(inv.status).toBe(200);
+    const pays = await request(app).get(`/v1/me/bookings/${ids.booking}`).set(cust());
+    const rc = await request(app).get(`/v1/me/bookings/${ids.booking}/payments/${pays.body.payments[0]._id}/receipt.pdf`).set(cust());
+    expect(rc.status).toBe(200);
+
+    const v = await M.VoucherModel.findOne({ booking: ids.booking }).lean();
+    const pub = await request(app).get(`/v1/verify/${v!.verifyCode}`);
+    expect(pub.status).toBe(200);
+    expect(pub.body.travellers[0].passportNo).toBe('AB*****67');
+    expect((await request(app).get('/v1/verify/nonexistent-code')).status).toBe(404);
+
+    const up = await request(app).post(`/v1/admin/bookings/${ids.booking}/documents`).set(admin()).field('kind', 'visa').attach('file', Buffer.from('%PDF-1.4 visa'), { filename: 'visa.pdf', contentType: 'application/pdf' });
+    expect(up.status).toBe(201);
+    const docId = up.body.documents[0]._id;
+    expect((await request(app).get(`/v1/me/bookings/${ids.booking}/documents/${docId}`).set(cust())).status).toBe(200);
+    const mineV = await request(app).get('/v1/me/vouchers').set(cust());
+    expect(mineV.body.vouchers).toHaveLength(1);
+  });
+
+  it('the calculator quote downloads as a PDF', async () => {
+    const r = await request(app).post('/v1/calculator/quote.pdf').send({ ticketId: ids.ticket, travellers: { adults: 2 }, stays: [{ city: 'makkah', hotelId: ids.makkah, nights: 8 }, { city: 'madinah', hotelId: ids.madinah, nights: 7 }] });
+    expect(r.status).toBe(200);
+    expect(r.headers['content-type']).toContain('application/pdf');
+  });
+
   it('a seat is never sold twice', async () => {
     const tries = await Promise.all([1, 2].map(() => request(app).post('/v1/me/bookings').set(cust()).send({ type: 'ticket', ticketId: ids.ticket, travellers: { adults: 2 } })));
     expect(tries.map((t) => t.status).sort()).toEqual([201, 409]);

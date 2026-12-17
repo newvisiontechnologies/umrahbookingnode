@@ -106,20 +106,20 @@ async function priceBooking(input: BookingInput, audience: Audience) {
         },
         audience,
       );
-      return fromQuote(q, String(pkg.ticket), pkg._id);
+      return fromQuote(q, String(pkg.ticket), pkg._id, choices);
     }
     case 'custom': {
       const q = await buildQuote(input, audience);
-      return fromQuote(q, input.ticketId);
+      return fromQuote(q, input.ticketId, undefined, input.stays.map((x) => x.choice));
     }
   }
 }
 
-function fromQuote(q: Awaited<ReturnType<typeof buildQuote>>, ticketId?: string, packageId?: unknown) {
+function fromQuote(q: Awaited<ReturnType<typeof buildQuote>>, ticketId?: string, packageId?: unknown, choices?: (RoomChoice | undefined)[]) {
   if (!q.group) throw badRequest('Pick a room option for every hotel stay');
-  const items: Record<string, unknown>[] = q.stays.map((s) => ({
+  const items: Record<string, unknown>[] = q.stays.map((s, i) => ({
     kind: 'hotel', ref: s.hotelId, label: s.hotelName, order: s.order, city: s.city,
-    checkIn: s.checkIn, checkOut: s.checkOut, nights: s.nights,
+    checkIn: s.checkIn, checkOut: s.checkOut, nights: s.nights, room: choices?.[i],
   }));
   if (ticketId) items.push({ kind: 'ticket', ref: ticketId, label: q.ticket?.sector, pricePkr: q.group.ticketPkr });
   items.push({ kind: 'visa', label: q.visaType, pricePkr: q.group.visaPkr });

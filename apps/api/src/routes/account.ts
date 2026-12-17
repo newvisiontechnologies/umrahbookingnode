@@ -1,7 +1,12 @@
-import { Router } from 'express';
+import path from 'node:path';
+import { Router, type Request } from 'express';
 import bcrypt from 'bcryptjs';
+import crypto from 'node:crypto';
 import { z } from 'zod';
-import { AgentModel, BankAccountModel, BookingModel, HajjRegistrationModel, PaymentModel, UserModel } from '../models/index.js';
+import { AgentModel, BankAccountModel, BookingModel, HajjRegistrationModel, InvoiceModel, OtpModel, PaymentModel, UserModel, VoucherModel } from '../models/index.js';
+import { config } from '../config.js';
+import { invoicePdf, receiptPdf, voucherPdf } from '../services/documents.js';
+import { sendPdf } from './admin/documents.js';
 import { ah, badRequest, conflict, notFound } from '../lib/errors.js';
 import { optionalAuth, requireAuth, requireType } from '../lib/auth.js';
 import { notify } from '../lib/notify.js';
@@ -46,7 +51,11 @@ accountRouter.get('/bookings/:id', ...customerOrAgent, ah(async (req, res) => {
   if (!b) throw notFound('Booking');
   const payments = await PaymentModel.find({ booking: b._id }).sort({ createdAt: -1 }).lean();
   const banks = await BankAccountModel.find({ active: true }).lean();
-  res.json({ booking: { ...b, balancePkr: balanceOf(b) }, payments, bankAccounts: banks });
+  const [voucher, invoice] = await Promise.all([
+    VoucherModel.findOne({ booking: b._id, status: { $ne: 'draft' } }, 'no status issuedAt').lean(),
+    InvoiceModel.findOne({ booking: b._id }, 'no issuedAt').lean(),
+  ]);
+  res.json({ booking: { ...b, balancePkr: balanceOf(b) }, payments, bankAccounts: banks, voucher, invoice });
 }));
 
 /** Travellers: passport details for each person. */
@@ -129,7 +138,95 @@ accountRouter.post('/hajj/register', optionalAuth, hajjFiles.fields([{ name: 'ph
     emergencyContact: { name: body.emergencyName, phone: body.emergencyPhone },
     files: { photo: storedPath('hajj', files.photo?.[0]), cnicCopy: storedPath('hajj', files.cnicCopy?.[0]), passportCopy: storedPath('hajj', files.passportCopy?.[0]) },
     user: req.user?.id,
+    ackCode: crypto.randomBytes(9).toString('base64url'),
   });
   await notify('hajj_received', { mobile: reg.phone, email: reg.email ?? undefined }, { name: reg.fullName, id: String(reg._id) }, { staff: true });
-  res.status(201).json({ id: reg._id, status: reg.status });
+  res.status(201).json({ id: reg._id, status: reg.status, acknowledgement: `/v1/hajj/ack/${reg.ackCode}.pdf` });
+}));
+
+// ----------------------------------------------------------- Vouchers, documents and downloads
+
+accountRouter.get('/vouchers', ...customerOrAgent, ah(async (req, res) => {
+  const bookings = await BookingModel.find({ user: req.user!.id, status: { $in: ['voucher_issued', 'completed'] } }, 'ref type status departDate counts package').populate('package', 'title').sort({ departDate: -1 }).lean();
+  const vouchers = await VoucherModel.find({ booking: { $in: bookings.map((b) => b._id) }, status: { $ne: 'draft' } }, 'booking no status issuedAt').lean();
+  res.json({ vouchers: vouchers.map((v) => ({ ...v, booking: bookings.find((b) => String(b._id) === String(v.booking)) })) });
+}));
+
+async function ownBooking(req: Request) {
+  const b = await BookingModel.findOne({ _id: objectId.parse(req.params.id), user: req.user!.id }).lean();
+  if (!b) throw notFound('Booking');
+  return b;
+}
+
+accountRouter.get('/bookings/:id/voucher.pdf', ...customerOrAgent, ah(async (req, res) => {
+  const b = await ownBooking(req);
+  const v = await VoucherModel.findOne({ booking: b._id, status: { $ne: 'draft' } }).lean();
+  if (!v) throw notFound('Voucher');
+  sendPdf(res, `voucher-${v.no}`, await voucherPdf(String(b._id)));
+}));
+
+accountRouter.get('/bookings/:id/invoice.pdf', ...customerOrAgent, ah(async (req, res) => {
+  const b = await ownBooking(req);
+  if (!(await InvoiceModel.exists({ booking: b._id }))) throw notFound('Invoice');
+  sendPdf(res, `invoice-${b.ref}`, await invoicePdf(String(b._id)));
+}));
+
+accountRouter.get('/bookings/:id/payments/:pid/receipt.pdf', ...customerOrAgent, ah(async (req, res) => {
+  const b = await ownBooking(req);
+  const p = await PaymentModel.findOne({ _id: objectId.parse(req.params.pid), booking: b._id, status: 'verified' }).lean();
+  if (!p) throw notFound('Receipt');
+  sendPdf(res, `receipt-${b.ref}`, await receiptPdf(String(p._id)));
+}));
+
+/** Visa, e-ticket and other files staff uploaded for this booking. */
+accountRouter.get('/bookings/:id/documents/:docId', ...customerOrAgent, ah(async (req, res, next) => {
+  const b = await ownBooking(req);
+  const d = b.documents?.find((x) => String(x._id) === req.params.docId);
+  if (!d) throw notFound('Document');
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.sendFile(path.resolve(config.uploadDir, d.file), { headers: { 'Content-Disposition': `inline; filename="${(d.name ?? 'document').replace(/[^\w. -]/g, '')}"` } }, (err) => err && next(notFound('File')));
+}));
+
+/** Passport photo for a traveller (camera or gallery on the app). */
+const passports = uploader('passports');
+accountRouter.post('/bookings/:id/travellers/:tid/photo', ...customerOrAgent, passports.single('photo'), ah(async (req, res) => {
+  if (!req.file) throw badRequest('Attach the passport photo');
+  const b = await BookingModel.findOne({ _id: objectId.parse(req.params.id), user: req.user!.id });
+  if (!b) throw notFound('Booking');
+  const t = b.travellers.id(objectId.parse(req.params.tid));
+  if (!t) throw notFound('Traveller');
+  t.photo = storedPath('passports', req.file);
+  await b.save();
+  res.json({ traveller: t });
+}));
+
+accountRouter.get('/hajj', requireAuth, ah(async (req, res) => {
+  res.json({ registrations: await HajjRegistrationModel.find({ $or: [{ user: req.user!.id }, { phone: req.user!.mobile }] }, 'fullName status createdAt groupSize ackCode').sort({ createdAt: -1 }).lean() });
+}));
+
+/** Agent ledger: total, paid and balance over all their bookings (agents pay before each booking). */
+accountRouter.get('/ledger', requireAuth, requireType('agent'), ah(async (req, res) => {
+  const bookings = await BookingModel.find({ user: req.user!.id, status: { $nin: ['rejected', 'expired'] } }, 'ref status totalPkr paidPkr createdAt departDate').sort({ createdAt: -1 }).lean();
+  const payments = await PaymentModel.find({ booking: { $in: bookings.map((b) => b._id) } }, 'booking amountPkr status createdAt verifiedAt reference').sort({ createdAt: -1 }).lean();
+  const live = bookings.filter((b) => b.status !== 'cancelled');
+  const total = live.reduce((s, b) => s + b.totalPkr, 0);
+  const paid = bookings.reduce((s, b) => s + (b.paidPkr ?? 0), 0);
+  res.json({ totalPkr: total, paidPkr: paid, balancePkr: Math.max(0, total - paid), bookings, payments });
+}));
+
+/** Change mobile number: confirm the new number with a code from /auth/otp/request. */
+accountRouter.post('/mobile', requireAuth, ah(async (req, res) => {
+  const body = z.object({ mobile, code: z.string().length(6) }).parse(req.body);
+  const phone = normaliseMobile(body.mobile);
+  if (await UserModel.exists({ mobile: phone, _id: { $ne: req.user!.id } })) throw conflict('This mobile number already has an account');
+  const otp = await OtpModel.findOne({ mobile: phone });
+  if (!otp || otp.expiresAt < new Date() || otp.attempts >= 5) throw badRequest('Code expired, please ask for a new one');
+  if (!(await bcrypt.compare(body.code, otp.codeHash))) {
+    otp.attempts += 1;
+    await otp.save();
+    throw badRequest('Wrong code');
+  }
+  await otp.deleteOne();
+  await UserModel.updateOne({ _id: req.user!.id }, { mobile: phone });
+  res.json({ mobile: phone });
 }));

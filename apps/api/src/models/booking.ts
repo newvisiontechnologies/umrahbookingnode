@@ -57,6 +57,13 @@ const bookingSchema = new Schema(
     cancelReason: String,
     contact: { name: String, mobile: String, email: String },
     notes: String,
+    /** Files staff upload (visa, e-ticket, voucher scan); customers download them at any time. */
+    documents: [
+      new Schema(
+        { kind: { type: String, enum: ['visa', 'ticket', 'voucher', 'other'], required: true }, name: String, file: { type: String, required: true }, traveller: Types.ObjectId, uploadedAt: { type: Date, default: Date.now }, uploadedBy: { type: Types.ObjectId, ref: 'User' } },
+      ),
+    ],
+    lastReminderAt: Date,
     history: [{ status: String, at: { type: Date, default: Date.now }, by: { type: Types.ObjectId, ref: 'User' }, note: String }],
   },
   { timestamps: true },
@@ -76,6 +83,8 @@ const paymentSchema = new Schema(
     rejectReason: String,
     verifiedBy: { type: Types.ObjectId, ref: 'User' },
     verifiedAt: Date,
+    receiptNo: String,
+    note: String,
   },
   { timestamps: true },
 );
@@ -105,6 +114,8 @@ const hajjSchema = new Schema(
     emergencyContact: { name: String, phone: String },
     status: { type: String, enum: HAJJ_STATUSES, default: 'new', index: true },
     user: { type: Types.ObjectId, ref: 'User' },
+    /** Random code for the acknowledgement PDF link. */
+    ackCode: { type: String, index: true },
   },
   { timestamps: true },
 );

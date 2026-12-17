@@ -7,6 +7,8 @@ import { audit } from '../../lib/audit.js';
 import { notify } from '../../lib/notify.js';
 import { objectId, page } from '../../lib/validate.js';
 import { balanceOf, changeStatus, verifyPayment } from '../../services/bookings.js';
+import { ensureInvoice } from '../../services/documents.js';
+import { VoucherModel, InvoiceModel } from '../../models/index.js';
 import { BOOKING_STATUSES, HAJJ_STATUSES, VISA_STATUSES } from '@umrah/shared';
 
 export const operationsRouter = Router();
@@ -68,14 +70,19 @@ operationsRouter.get('/bookings', requireStaff('bookings'), ah(async (req, res) 
 operationsRouter.get('/bookings/:id', requireStaff('bookings'), ah(async (req, res) => {
   const b = await BookingModel.findById(objectId.parse(req.params.id)).populate('agent', 'agencyName phone').populate('package', 'title slug').lean();
   if (!b) throw notFound('Booking');
-  const payments = await PaymentModel.find({ booking: b._id }).lean();
-  res.json({ booking: { ...b, balancePkr: balanceOf(b) }, payments });
+  const [payments, voucher, invoice] = await Promise.all([
+    PaymentModel.find({ booking: b._id }).lean(),
+    VoucherModel.findOne({ booking: b._id }, 'no status version issuedAt').lean(),
+    InvoiceModel.findOne({ booking: b._id }, 'no issuedAt').lean(),
+  ]);
+  res.json({ booking: { ...b, balancePkr: balanceOf(b) }, payments, voucher, invoice });
 }));
 
 operationsRouter.post('/bookings/:id/status', requireStaff('bookings'), ah(async (req, res) => {
   const body = z.object({ status: z.enum(['accepted', 'rejected', 'cancelled', 'completed']), reason: z.string().optional() }).parse(req.body);
   if (body.status === 'rejected' && !body.reason) throw badRequest('Give a reason for rejecting');
   const b = await changeStatus(objectId.parse(req.params.id), body.status, req.user!.id, body.reason);
+  if (body.status === 'accepted') await ensureInvoice(String(b._id));
   await audit(req, `booking:${body.status}`, 'booking', b._id, undefined, body);
   res.json({ booking: b });
 }));

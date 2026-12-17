@@ -17,6 +17,20 @@ const settingsSchema = new Schema(
       address: String,
       officeHours: String,
     },
+    company: {
+      name: { type: String, default: 'Hujjaj Umrah Booking (Pvt) Ltd' },
+      licenceNo: String,
+      ntn: String,
+    },
+    /** Printed on every voucher: hotel check-in times and company terms. */
+    voucherNotes: { type: String, default: 'Hotel check-in is after 4 PM and check-out before 12 noon (Saudi time). Keep your passport and this voucher with you at all times. Changes after issue are subject to the hotel and airline rules.' },
+    /** Website content managed from the dashboard. */
+    content: {
+      banners: [new Schema({ title: String, subtitle: String, image: String, link: String, active: { type: Boolean, default: true } }, { _id: false })],
+      aboutText: String,
+      hajjText: String,
+      licences: [String],
+    },
   },
   { timestamps: true },
 );

@@ -23,6 +23,8 @@ export type NotifyEvent =
 export interface Recipient {
   mobile?: string;
   email?: string;
+  /** The account, for app push notifications. */
+  userId?: string;
 }
 
 export async function notify(event: NotifyEvent, to: Recipient, data: Record<string, unknown> = {}, opts: { staff?: boolean; channels?: ('whatsapp' | 'sms' | 'email')[] } = {}) {

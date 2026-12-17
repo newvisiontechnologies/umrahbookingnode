@@ -1,7 +1,11 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { occupancyBreakdown, type Audience } from '@umrah/shared';
-import { AirlineModel, BankAccountModel, ExtraModel, HotelModel, PackageModel, TicketModel, VehicleModel } from '../models/index.js';
+import { AirlineModel, BankAccountModel, ExtraModel, HajjRegistrationModel, HotelModel, PackageModel, TicketModel, VehicleModel } from '../models/index.js';
+import { company, verifyVoucher } from '../services/documents.js';
+import { toPdf } from '../pdf/common.js';
+import { HajjAckPdf, QuotePdf } from '../pdf/docs.js';
+import { sendPdf } from './admin/documents.js';
 import { getSettings } from '../models/settings.js';
 import { ah, badRequest, notFound } from '../lib/errors.js';
 import { audienceOf, optionalAuth } from '../lib/auth.js';
@@ -204,4 +208,43 @@ publicRouter.get('/calculator/options', ah(async (_req, res) => {
 publicRouter.post('/calculator/quote', ah(async (req, res) => {
   const body = quoteRequest.parse(req.body);
   res.json(await buildQuote(body as never, audienceOf(req)));
+}));
+
+// ----------------------------------------------------------- Documents anyone can open
+
+/** Voucher verification page (QR code on every voucher). Passport numbers are partly hidden. */
+publicRouter.get('/verify/:code', ah(async (req, res) => {
+  const code = z.string().regex(/^[\w-]{8,20}$/).parse(req.params.code);
+  res.json(await verifyVoucher(code));
+}));
+
+/** Umrah Package Quote as a PDF (Download PDF button). */
+publicRouter.post('/calculator/quote.pdf', ah(async (req, res) => {
+  const body = quoteRequest.parse(req.body);
+  const q = await buildQuote(body as never, audienceOf(req));
+  const t = body.travellers;
+  const people = [`${t.adults} adult${t.adults > 1 ? 's' : ''}`, t.childrenWithBed ? `${t.childrenWithBed} child (bed)` : '', t.childrenNoBed ? `${t.childrenNoBed} child (no bed)` : '', t.infants ? `${t.infants} infant` : ''].filter(Boolean).join(', ');
+  const picked = body.stays.every((s) => s.choice) ? body.stays.map((s, i) => (q.stays[i]!.roomOptions as { choice: unknown; label: string }[]).find((o) => JSON.stringify(o.choice) === JSON.stringify(s.choice))?.label).filter(Boolean).join(' / ') : null;
+  const buf = await toPdf(
+    <QuotePdf d={{
+      company: await company(), at: new Date(), from: q.travelDates.from, to: q.travelDates.to, travellers: people,
+      ticket: q.ticket ? `${q.ticket.sector} · ${q.ticket.durationDays} days` : null,
+      stays: q.stays.map((s) => ({ city: s.city as string, hotelName: s.hotelName as string, nights: s.nights as number, checkIn: s.checkIn as string, checkOut: s.checkOut as string })),
+      visa: q.visaType === 'with_bus' ? 'Umrah visa with bus' : 'Umrah visa without bus',
+      transport: q.transport.type === 'private' ? `Private ${q.transport.vehicle?.name ?? ''} (${q.transport.vehicle?.routes.map((r) => r.route).join(', ')})` : 'Bus (with visa)',
+      extras: q.extras.map((e) => e.name), rateCards: q.rateCards, groupTotal: q.group?.totalPkr, roomLabel: picked,
+    }} />,
+  );
+  sendPdf(res, 'umrah-package-quote', buf, false);
+}));
+
+/** Hajj 2028 registration acknowledgement. */
+publicRouter.get('/hajj/ack/:code.pdf', ah(async (req, res) => {
+  const code = z.string().regex(/^[\w-]{8,20}$/).parse(req.params.code);
+  const r = await HajjRegistrationModel.findOne({ ackCode: code }).lean();
+  if (!r) throw notFound('Registration');
+  const buf = await toPdf(
+    <HajjAckPdf d={{ company: await company(), id: String(r._id), at: r.createdAt ?? new Date(), fullName: r.fullName, guardianName: r.guardianName, cnic: r.cnic, phone: r.phone, city: r.city, groupSize: r.groupSize ?? 1, preferredPackage: r.preferredPackage }} />,
+  );
+  sendPdf(res, 'hajj-2028-registration', buf);
 }));
