@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { AgentModel, BookingModel, HajjRegistrationModel, PaymentModel, SeatHoldModel, UserModel, PriceLevelModel } from '../../models/index.js';
+import { AgentModel, BookingModel, HajjRegistrationModel, HotelRateModel, PaymentModel, SeatHoldModel, TicketModel, UserModel, PriceLevelModel } from '../../models/index.js';
 import { ah, badRequest, notFound } from '../../lib/errors.js';
 import { requireStaff } from '../../lib/auth.js';
 import { audit } from '../../lib/audit.js';
@@ -18,6 +18,14 @@ export const operationsRouter = Router();
 operationsRouter.get('/dashboard', requireStaff('bookings'), ah(async (_req, res) => {
   const today = new Date().toISOString().slice(0, 10);
   const monthStart = `${today.slice(0, 7)}-01`;
+  const live = { status: { $in: ['confirmed', 'voucher_issued'] } };
+  const [checkIns, checkOuts, seatsLeft, readyVouchers, pendingPricing] = await Promise.all([
+    BookingModel.countDocuments({ ...live, items: { $elemMatch: { kind: 'hotel', checkIn: today } } } as Record<string, unknown>),
+    BookingModel.countDocuments({ ...live, items: { $elemMatch: { kind: 'hotel', checkOut: today } } } as Record<string, unknown>),
+    TicketModel.aggregate([{ $match: { active: true, departAt: { $gte: new Date() } } }, { $group: { _id: null, n: { $sum: '$seatsLeft' } } }]),
+    BookingModel.countDocuments({ status: 'confirmed' }),
+    Promise.all([HotelRateModel.countDocuments({ status: { $in: ['pending_pricing', 'cost_changed'] } }), TicketModel.countDocuments({ status: { $in: ['pending_pricing', 'cost_changed'] } })]).then(([a, b]) => a + b),
+  ]);
   const [pending, receipts, held, departures, agents, hajj, paidMonth, inMakkah, inMadinah] = await Promise.all([
     BookingModel.countDocuments({ status: 'pending' }),
     PaymentModel.countDocuments({ status: 'uploaded' }),
@@ -39,6 +47,11 @@ operationsRouter.get('/dashboard', requireStaff('bookings'), ah(async (_req, res
     paymentsThisMonthPkr: paidMonth[0]?.total ?? 0,
     newAgentRegistrations: agents,
     newHajjRegistrations: hajj,
+    checkInsToday: checkIns,
+    checkOutsToday: checkOuts,
+    seatsLeft: seatsLeft[0]?.n ?? 0,
+    vouchersToIssue: readyVouchers,
+    pendingPricing,
   });
 }));
 

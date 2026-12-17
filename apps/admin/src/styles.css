@@ -13,3 +13,4 @@ body { font-family: Poppins, Inter, system-ui, sans-serif; background: #F5F7FA; 
 .ub-rate-card { border-radius: 12px; border: 1px solid #e5e7eb; padding: 12px; text-align: center; background: #fff; }
 .ub-rate-card b { display: block; color: #1B3A6B; font-size: 18px; }
 @media (max-width: 768px) { .ub-hide-mobile { display: none !important; } }
+.ub-lowest td { background: #ecfdf3 !important; }

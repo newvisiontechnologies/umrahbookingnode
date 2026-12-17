@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { App, Button, Card, Col, Form, Input, InputNumber, Modal, Row, Select, Space, Switch, Table, Tabs, Tag, Typography } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import { useApi } from '../useApi';
-import { patch, post, put } from '../api';
+import { api, patch, post, put } from '../api';
 import { PageHead } from '../Layout';
 import { dayTime, pkr, sar } from '../format';
 
@@ -105,7 +105,10 @@ export function Settings() {
         <Tabs items={[
           { key: 'rate', label: 'SAR rate and rules', children: <Rules /> },
           { key: 'banks', label: 'Bank accounts', children: <Banks /> },
-          { key: 'staff', label: 'Staff and roles', children: <Staff /> },
+          { key: 'staff', label: 'Staff', children: <Staff /> },
+          { key: 'roles', label: 'Roles and permissions', children: <Roles /> },
+          { key: 'company', label: 'Company and voucher', children: <Company /> },
+          { key: 'notify', label: 'Notifications', children: <Notifications /> },
           { key: 'log', label: 'Activity log', children: <Activity /> },
         ]} />
       </Card>
@@ -167,10 +170,15 @@ function Banks() {
   );
 }
 
-const ROLES = [{ value: 'super_admin', label: 'Super Admin' }, { value: 'sales', label: 'Sales' }, { value: 'accounts', label: 'Accounts' }, { value: 'operations', label: 'Operations' }, { value: 'content', label: 'Content' }];
+function useRoles() {
+  const { data } = useApi('/admin/roles');
+  return (data?.roles ?? []).map((r: any) => ({ value: r.key, label: r.name }));
+}
 function Staff() {
   const { message } = App.useApp();
   const { data, reload } = useApi('/admin/staff');
+  const ROLES = useRoles();
+  const setRole = async (id: string, body: any) => { try { await patch(`/admin/staff/${id}`, body); message.success('Saved'); reload(); } catch (e) { message.error((e as Error).message); } };
   const [open, setOpen] = useState(false);
   const [f] = Form.useForm();
   const add = async (v: any) => { try { await post('/admin/staff', v); message.success('Staff member added'); setOpen(false); f.resetFields(); reload(); } catch (e) { message.error((e as Error).message); } };
@@ -178,7 +186,12 @@ function Staff() {
     <>
       <Button icon={<PlusOutlined />} onClick={() => setOpen(true)} style={{ marginBottom: 12 }}>Add staff</Button>
       <Table size="small" rowKey="_id" dataSource={data?.staff ?? []} pagination={false}
-        columns={[{ title: 'Name', dataIndex: 'name' }, { title: 'Mobile', dataIndex: 'mobile' }, { title: 'Role', dataIndex: 'role', render: (r) => <Tag color="blue">{ROLES.find((x) => x.value === r)?.label}</Tag> }, { title: 'Last login', dataIndex: 'lastLoginAt', render: dayTime }]} />
+        columns={[
+          { title: 'Name', dataIndex: 'name' }, { title: 'Mobile', dataIndex: 'mobile' },
+          { title: 'Role', dataIndex: 'role', render: (r, u: any) => <Select size="small" value={r} style={{ width: 160 }} options={ROLES} onChange={(v) => setRole(u._id, { role: v })} /> },
+          { title: 'Last login', dataIndex: 'lastLoginAt', render: dayTime },
+          { title: 'Login', dataIndex: 'status', render: (v, u: any) => <Switch size="small" checked={v !== 'blocked'} onChange={(c) => setRole(u._id, { status: c ? 'active' : 'blocked' })} /> },
+        ]} />
       <Modal open={open} title="Add staff member" onCancel={() => setOpen(false)} onOk={() => f.submit()} destroyOnClose>
         <Form form={f} layout="vertical" onFinish={add}>
           <Form.Item name="name" label="Name" rules={[{ required: true }]}><Input /></Form.Item>
@@ -197,5 +210,101 @@ function Activity() {
   return (
     <Table size="small" rowKey="_id" loading={isLoading} dataSource={data?.activity ?? []} scroll={{ x: 600 }}
       columns={[{ title: 'When', dataIndex: 'at', render: dayTime }, { title: 'Staff', render: (_, r: any) => r.staff?.name ?? 'System' }, { title: 'Action', dataIndex: 'action' }, { title: 'Record', dataIndex: 'record' }]} />
+  );
+}
+
+const ACCESS = [{ value: 'full', label: 'Full' }, { value: 'view', label: 'View' }, { value: 'none', label: 'No' }];
+function Roles() {
+  const { message } = App.useApp();
+  const { data, reload } = useApi('/admin/roles');
+  const [open, setOpen] = useState(false);
+  const [f] = Form.useForm();
+  if (!data) return null;
+  const save = async (key: string, name: string, permissions: any) => { try { await put(`/admin/roles/${key}`, { name, permissions }); message.success('Role saved'); reload(); } catch (e) { message.error((e as Error).message); } };
+  return (
+    <>
+      <Typography.Paragraph type="secondary">Super Admin always keeps full access. Changes apply within 30 seconds.</Typography.Paragraph>
+      <Button icon={<PlusOutlined />} onClick={() => setOpen(true)} style={{ marginBottom: 12 }}>New role</Button>
+      <Table size="small" rowKey="key" pagination={false} scroll={{ x: 900 }} dataSource={data.areas}
+        columns={[
+          { title: 'Area', dataIndex: 'label', fixed: 'left', width: 260 },
+          ...data.roles.map((r: any) => ({
+            title: r.name, key: r.key, width: 110,
+            render: (_: unknown, a: any) => <Select size="small" disabled={r.locked} value={r.permissions[a.key] ?? 'none'} options={ACCESS} style={{ width: 90 }} onChange={(v) => save(r.key, r.name, { ...r.permissions, [a.key]: v })} />,
+          })),
+        ]} />
+      <Modal open={open} title="New role" onCancel={() => setOpen(false)} onOk={() => f.submit()} destroyOnHidden>
+        <Form form={f} layout="vertical" onFinish={async (v) => { await save(v.key, v.name, {}); setOpen(false); }}>
+          <Form.Item name="name" label="Name" rules={[{ required: true }]}><Input placeholder="Visa desk" /></Form.Item>
+          <Form.Item name="key" label="Short code" rules={[{ required: true, pattern: /^[a-z][a-z0-9_]{1,30}$/, message: 'Lowercase letters, numbers and _' }]}><Input placeholder="visa_desk" /></Form.Item>
+        </Form>
+      </Modal>
+    </>
+  );
+}
+
+function Company() {
+  const { message } = App.useApp();
+  const { data, reload } = useApi('/admin/settings');
+  const [f] = Form.useForm();
+  if (!data) return null;
+  const s = data.settings;
+  const save = async (v: any) => {
+    try {
+      await patch('/admin/settings', { company: v.company, voucherNotes: v.voucherNotes, staffAlerts: { mobiles: (v.alertMobiles ?? '').split(/[,\s]+/).filter(Boolean), emails: (v.alertEmails ?? '').split(/[,\s]+/).filter(Boolean) } });
+      message.success('Saved'); reload();
+    } catch (e) { message.error((e as Error).message); }
+  };
+  return (
+    <Form form={f} layout="vertical" style={{ maxWidth: 640 }} onFinish={save}
+      initialValues={{ company: s.company, voucherNotes: s.voucherNotes, alertMobiles: (s.staffAlerts?.mobiles ?? []).join(', '), alertEmails: (s.staffAlerts?.emails ?? []).join(', ') }}>
+      <Form.Item name={['company', 'name']} label="Company name (on vouchers and invoices)"><Input /></Form.Item>
+      <Row gutter={12}>
+        <Col span={12}><Form.Item name={['company', 'licenceNo']} label="Licence no."><Input /></Form.Item></Col>
+        <Col span={12}><Form.Item name={['company', 'ntn']} label="NTN"><Input /></Form.Item></Col>
+      </Row>
+      <Form.Item name="voucherNotes" label="Notes printed on every voucher" extra="Hotel check-in times and company terms"><Input.TextArea rows={4} /></Form.Item>
+      <Form.Item name="alertMobiles" label="Staff alerts by WhatsApp (mobiles)" extra="New bookings, receipts, Hajj forms, vendor changes. Separate with commas."><Input /></Form.Item>
+      <Form.Item name="alertEmails" label="Staff alerts by email"><Input /></Form.Item>
+      <Button type="primary" htmlType="submit">Save</Button>
+    </Form>
+  );
+}
+
+const CH: Record<string, string> = { whatsapp: 'WhatsApp', sms: 'SMS', email: 'Email', push: 'App push', staff: 'Staff alert' };
+function Notifications() {
+  const { message } = App.useApp();
+  const { data, reload } = useApi('/admin/notification-templates');
+  const log = useApi('/admin/notifications');
+  const [edit, setEdit] = useState<any>();
+  const [f] = Form.useForm();
+  if (!data) return null;
+  const save = async (v: any) => { try { await put('/admin/notification-templates', { ...v, event: edit.event, channel: edit.channel }); message.success('Template saved'); setEdit(undefined); reload(); } catch (e) { message.error((e as Error).message); } };
+  const reset = async () => { try { await api('/admin/notification-templates', { method: 'DELETE', body: JSON.stringify({ event: edit.event, channel: edit.channel }) }); setEdit(undefined); reload(); } catch (e) { message.error((e as Error).message); } };
+  return (
+    <>
+      <Space wrap style={{ marginBottom: 12 }}>
+        {Object.entries(data.providers).map(([k, ok]) => <Tag key={k} color={ok ? 'green' : 'default'}>{CH[k]}: {ok ? 'connected' : 'not set up'}</Tag>)}
+      </Space>
+      <Typography.Paragraph type="secondary">Providers are set up on the server (see the README). Until then messages are kept with status "skipped". Use {'{{ref}}'}, {'{{totalPkr}}'}, {'{{name}}'} and the other fields shown in each default.</Typography.Paragraph>
+      <Table size="small" rowKey={(r: any) => `${r.event}-${r.channel}`} pagination={{ pageSize: 15 }} dataSource={data.templates} scroll={{ x: 700 }} onRow={(r: any) => ({ onClick: () => { setEdit(r); f.setFieldsValue(r); }, style: { cursor: 'pointer' } })}
+        columns={[
+          { title: 'Event', dataIndex: 'event', render: (e) => data.events[e] ?? e },
+          { title: 'Channel', dataIndex: 'channel', render: (c) => <Tag>{CH[c]}</Tag> },
+          { title: 'Message', dataIndex: 'body', ellipsis: true },
+          { title: '', render: (_, r: any) => <>{r.edited && <Tag color="blue">Edited</Tag>}{!r.active && <Tag>Off</Tag>}</> },
+        ]} />
+      <Typography.Title level={5} style={{ marginTop: 16 }}>Recent messages</Typography.Title>
+      <Table size="small" rowKey="_id" dataSource={log.data?.notifications ?? []} pagination={{ pageSize: 10 }} scroll={{ x: 700 }}
+        columns={[{ title: 'When', dataIndex: 'createdAt', render: dayTime }, { title: 'Event', dataIndex: 'template', render: (e) => data.events[e] ?? e }, { title: 'Channel', dataIndex: 'channel', render: (c) => CH[c] }, { title: 'To', dataIndex: 'to', render: (t, r: any) => (r.channel === 'push' ? 'App' : t) }, { title: 'Status', dataIndex: 'status', render: (s, r: any) => <Tag color={s === 'sent' ? 'green' : s === 'failed' ? 'red' : s === 'queued' ? 'blue' : 'default'} title={r.error}>{s}</Tag> }]} />
+      <Modal open={!!edit} title={`${data.events[edit?.event] ?? ''} · ${CH[edit?.channel] ?? ''}`} onCancel={() => setEdit(undefined)} onOk={() => f.submit()} okText="Save" destroyOnHidden
+        footer={(orig) => <Space>{edit?.edited && <Button onClick={reset}>Back to default</Button>}{orig}</Space>}>
+        <Form form={f} layout="vertical" onFinish={save}>
+          {(edit?.channel === 'email' || edit?.channel === 'push' || edit?.channel === 'staff') && <Form.Item name="subject" label={edit?.channel === 'push' ? 'Title' : 'Subject'}><Input /></Form.Item>}
+          <Form.Item name="body" label="Message" rules={[{ required: true, min: 3 }]}><Input.TextArea rows={5} showCount maxLength={edit?.channel === 'sms' ? 300 : 2000} /></Form.Item>
+          <Form.Item name="active" label="Send this message" valuePropName="checked"><Switch /></Form.Item>
+        </Form>
+      </Modal>
+    </>
   );
 }

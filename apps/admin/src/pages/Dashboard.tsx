@@ -29,10 +29,13 @@ export function Dashboard() {
       <Row gutter={[16, 16]}>
         <Col xs={12} md={8} xl={6}><Stat icon={<ClockCircleOutlined />} label="Bookings waiting for approval" value={data.bookingsAwaitingApproval} to="/bookings?status=pending" color="#d97706" /></Col>
         <Col xs={12} md={8} xl={6}><Stat icon={<FileDoneOutlined />} label="Receipts to verify" value={data.receiptsAwaitingVerification} to="/payments" color="#1B3A6B" /></Col>
-        <Col xs={12} md={8} xl={6}><Stat icon={<SolutionOutlined />} label="Ticket seats on hold" value={data.seatsOnHold} /></Col>
+        <Col xs={12} md={8} xl={6}><Stat icon={<SolutionOutlined />} label="Ticket seats on hold · left" value={`${data.seatsOnHold} · ${data.seatsLeft}`} to="/reports?r=sales" /></Col>
         <Col xs={12} md={8} xl={6}><Stat icon={<CalendarOutlined />} label="Departures today" value={data.departuresToday} /></Col>
-        <Col xs={12} md={8} xl={6}><Stat icon={<HomeOutlined />} label="People in Makkah now" value={data.peopleInMakkah} color="#1B3A6B" /></Col>
-        <Col xs={12} md={8} xl={6}><Stat icon={<HomeOutlined />} label="People in Madinah now" value={data.peopleInMadinah} color="#1B3A6B" /></Col>
+        <Col xs={12} md={8} xl={6}><Stat icon={<HomeOutlined />} label="People in Makkah now" value={data.peopleInMakkah} color="#1B3A6B" to="/reports?r=people-in-makkah" /></Col>
+        <Col xs={12} md={8} xl={6}><Stat icon={<HomeOutlined />} label="People in Madinah now" value={data.peopleInMadinah} color="#1B3A6B" to="/reports?r=people-in-madinah" /></Col>
+        <Col xs={12} md={8} xl={6}><Stat icon={<CalendarOutlined />} label="Hotel check-ins · check-outs today" value={`${data.checkInsToday} · ${data.checkOutsToday}`} to="/reports?r=check-in-makkah" color="#0891b2" /></Col>
+        <Col xs={12} md={8} xl={6}><Stat icon={<FileDoneOutlined />} label="Vouchers to issue" value={data.vouchersToIssue} to="/vouchers" color="#1FA055" /></Col>
+        <Col xs={12} md={8} xl={6}><Stat icon={<DollarOutlined />} label="Vendor items to price" value={data.pendingPricing} to="/pending-pricing" color="#b45309" /></Col>
         <Col xs={12} md={8} xl={6}><Stat icon={<DollarOutlined />} label="Payments received this month" value={pkr(data.paymentsThisMonthPkr)} /></Col>
         <Col xs={12} md={8} xl={6}><Stat icon={<UsergroupAddOutlined />} label="New agents · Hajj forms" value={`${data.newAgentRegistrations} · ${data.newHajjRegistrations}`} to="/agents" color="#7c3aed" /></Col>
       </Row>

@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
-import { App, Button, Card, Col, Descriptions, Empty, Input, Modal, Row, Select, Skeleton, Space, Table, Tabs, Tag, Timeline, Typography } from 'antd';
+import { App, Button, Card, Col, Descriptions, Empty, Form, Input, InputNumber, Modal, Row, Select, Skeleton, Space, Table, Tabs, Tag, Timeline, Typography, Upload } from 'antd';
+import { DeleteOutlined, FilePdfOutlined, MinusCircleOutlined, PlusOutlined, UploadOutlined } from '@ant-design/icons';
 import { useApi } from '../useApi';
-import { openFile, post } from '../api';
+import { del, openFile, openPdf, post, put, upload } from '../api';
 import { PageHead } from '../Layout';
 import { BOOKING_STATUS, PAYMENT_STATUS, VISA_STATUS, city, day, dayTime, pkr } from '../format';
 
@@ -47,7 +48,27 @@ export function BookingShow() {
   const { data, isLoading, reload } = useApi(`/admin/bookings/${id}`);
   const [reason, setReason] = useState<{ status: string } | null>(null);
   const [text, setText] = useState('');
+  const [payOpen, setPayOpen] = useState(false);
+  const [travOpen, setTravOpen] = useState(false);
+  const [pf] = Form.useForm();
+  const [tf] = Form.useForm();
   if (isLoading || !data) return <Skeleton active />;
+  const pdf = (path: string) => openPdf(path).catch((e) => message.error(e.message));
+  const sendDoc = async (kind: string, file: File) => {
+    const fd = new FormData();
+    fd.append('kind', kind);
+    fd.append('file', file);
+    try { await upload(`/admin/bookings/${id}/documents`, fd); message.success('Uploaded · the customer is notified'); reload(); } catch (e) { message.error((e as Error).message); }
+    return false;
+  };
+  const recordPay = async (v: any) => {
+    const fd = new FormData();
+    Object.entries(v).forEach(([k, val]) => val != null && fd.append(k, String(val)));
+    try { await upload(`/admin/bookings/${id}/payments`, fd); message.success('Payment recorded'); setPayOpen(false); pf.resetFields(); reload(); } catch (e) { message.error((e as Error).message); }
+  };
+  const saveTravellers = async (v: any) => {
+    try { await put(`/admin/bookings/${id}/travellers`, { travellers: v.travellers ?? [] }); message.success('Travellers saved'); setTravOpen(false); reload(); } catch (e) { message.error((e as Error).message); }
+  };
   const b = data.booking;
   const act = async (status: string, why?: string) => {
     try { await post(`/admin/bookings/${id}/status`, { status, reason: why }); message.success(`Booking ${status}`); reload(); }
@@ -71,6 +92,8 @@ export function BookingShow() {
         <Space wrap>
           {b.status === 'pending' && <Button type="primary" onClick={() => act('accepted')}>Accept</Button>}
           {b.status === 'pending' && <Button danger onClick={() => { setText(''); setReason({ status: 'rejected' }); }}>Reject</Button>}
+          {data.invoice && <Button icon={<FilePdfOutlined />} onClick={() => pdf(`/admin/bookings/${id}/invoice.pdf`)}>Invoice</Button>}
+          {['confirmed', 'voucher_issued', 'completed'].includes(b.status) && <Link to={`/vouchers/${id}`}><Button type={b.status === 'confirmed' ? 'primary' : 'default'}>{data.voucher?.no ? `Voucher ${data.voucher.no}` : 'Build voucher'}</Button></Link>}
           {['pending', 'accepted', 'confirmed', 'voucher_issued'].includes(b.status) && <Button onClick={() => { setText(''); setReason({ status: 'cancelled' }); }}>Cancel booking</Button>}
         </Space>} />
       <Row gutter={[16, 16]}>
@@ -92,7 +115,7 @@ export function BookingShow() {
                 { title: 'Dates', render: (_, i: any) => i.checkIn ? `${day(i.checkIn)} → ${day(i.checkOut)} (${i.nights}N)` : '' },
               ]} />
           </Card>
-          <Card title="Travellers" style={{ marginTop: 16 }}>
+          <Card title="Travellers" style={{ marginTop: 16 }} extra={<Button size="small" onClick={() => { tf.setFieldsValue({ travellers: b.travellers?.length ? b.travellers : [{ type: 'adult' }] }); setTravOpen(true); }}>Edit travellers</Button>}>
             {b.travellers?.length ? (
               <Table size="small" rowKey="_id" pagination={false} dataSource={b.travellers} scroll={{ x: 600 }}
                 columns={[
@@ -118,24 +141,66 @@ export function BookingShow() {
               <Descriptions.Item label="SAR rate locked">{b.sarRate}</Descriptions.Item>
             </Descriptions>
           </Card>
-          <Card title="Receipts" style={{ marginTop: 16 }}>
+          <Card title="Receipts" style={{ marginTop: 16 }} extra={['accepted', 'confirmed', 'voucher_issued', 'pending'].includes(b.status) && <Button size="small" onClick={() => setPayOpen(true)}>Record payment</Button>}>
             {data.payments.length ? data.payments.map((p: any) => (
               <div key={p._id} style={{ borderBottom: '1px solid #f0f0f0', padding: '8px 0' }}>
                 <Space style={{ justifyContent: 'space-between', width: '100%' }}><b>{pkr(p.amountPkr)}</b><Tag color={PAYMENT_STATUS[p.status]}>{p.status}</Tag></Space>
                 <div><Typography.Text type="secondary" style={{ fontSize: 12 }}>{dayTime(p.createdAt)}</Typography.Text></div>
                 <Space style={{ marginTop: 6 }} wrap>
                   {p.receiptFile && <Button size="small" onClick={() => openFile(p.receiptFile)}>View receipt</Button>}
+                  {p.status === 'verified' && <Button size="small" icon={<FilePdfOutlined />} onClick={() => pdf(`/admin/payments/${p._id}/receipt.pdf`)}>Receipt</Button>}
                   {p.status === 'uploaded' && <Button size="small" type="primary" onClick={() => verify(p._id, true)}>Verify</Button>}
                   {p.status === 'uploaded' && <Button size="small" danger onClick={() => verify(p._id, false)}>Reject</Button>}
                 </Space>
               </div>
             )) : <Typography.Text type="secondary">No receipts yet.</Typography.Text>}
           </Card>
+          <Card title="Visa, ticket and other files" style={{ marginTop: 16 }} extra={<Typography.Text type="secondary" style={{ fontSize: 12 }}>Customer can download</Typography.Text>}>
+            {(b.documents ?? []).map((d: any) => (
+              <div key={d._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 0', borderBottom: '1px solid #f0f0f0' }}>
+                <span><Tag>{d.kind}</Tag><a onClick={() => openFile(d.file)}>{d.name}</a></span>
+                <Button size="small" type="text" danger icon={<DeleteOutlined />} aria-label="Remove" onClick={async () => { await del(`/admin/bookings/${id}/documents/${d._id}`); reload(); }} />
+              </div>
+            ))}
+            <Space wrap style={{ marginTop: 10 }}>
+              {[['visa', 'Upload visa'], ['ticket', 'Upload e-ticket'], ['other', 'Other file']].map(([k, l]) => (
+                <Upload key={k} showUploadList={false} accept=".pdf,.jpg,.jpeg,.png,.webp" beforeUpload={(file) => sendDoc(k, file)}><Button size="small" icon={<UploadOutlined />}>{l}</Button></Upload>
+              ))}
+            </Space>
+          </Card>
           <Card title="History" style={{ marginTop: 16 }}>
             <Timeline items={b.history.map((h: any) => ({ color: BOOKING_STATUS[h.status]?.color === 'red' ? 'red' : 'green', children: <>{BOOKING_STATUS[h.status]?.label ?? h.status}<br /><Typography.Text type="secondary" style={{ fontSize: 12 }}>{dayTime(h.at)}{h.note ? ` · ${h.note}` : ''}</Typography.Text></> }))} />
           </Card>
         </Col>
       </Row>
+      <Modal open={payOpen} title="Record a payment" okText="Save and verify" onCancel={() => setPayOpen(false)} onOk={() => pf.submit()} destroyOnHidden>
+        <Typography.Paragraph type="secondary">For cash or a transfer received without an upload. It counts as verified at once.</Typography.Paragraph>
+        <Form form={pf} layout="vertical" onFinish={recordPay} initialValues={{ method: 'cash' }}>
+          <Form.Item name="amountPkr" label="Amount (PKR)" rules={[{ required: true }]}><InputNumber min={1} style={{ width: '100%' }} /></Form.Item>
+          <Form.Item name="method" label="Method"><Select options={[{ value: 'cash', label: 'Cash' }, { value: 'bank_transfer', label: 'Bank transfer' }, { value: 'manual', label: 'Other' }]} /></Form.Item>
+          <Form.Item name="reference" label="Reference"><Input /></Form.Item>
+        </Form>
+      </Modal>
+      <Modal open={travOpen} title="Travellers" width={820} okText="Save" onCancel={() => setTravOpen(false)} onOk={() => tf.submit()} destroyOnHidden>
+        <Form form={tf} onFinish={saveTravellers}>
+          <Form.List name="travellers">
+            {(fields, { add, remove }) => (
+              <>
+                {fields.map((fl) => (
+                  <Row key={fl.key} gutter={8}>
+                    <Col xs={24} md={8}><Form.Item name={[fl.name, 'name']} rules={[{ required: true, min: 2 }]}><Input placeholder="Name as in passport" /></Form.Item></Col>
+                    <Col xs={8} md={4}><Form.Item name={[fl.name, 'type']} rules={[{ required: true }]}><Select options={['adult', 'child', 'infant'].map((v) => ({ value: v }))} /></Form.Item></Col>
+                    <Col xs={16} md={5}><Form.Item name={[fl.name, 'passportNo']}><Input placeholder="Passport no." /></Form.Item></Col>
+                    <Col xs={20} md={5}><Form.Item name={[fl.name, 'passportExpiry']}><Input placeholder="Expiry YYYY-MM-DD" /></Form.Item></Col>
+                    <Col xs={4} md={2}><MinusCircleOutlined style={{ marginTop: 9 }} onClick={() => remove(fl.name)} aria-label="Remove traveller" /></Col>
+                  </Row>
+                ))}
+                <Button icon={<PlusOutlined />} onClick={() => add({ type: 'adult' })}>Add traveller</Button>
+              </>
+            )}
+          </Form.List>
+        </Form>
+      </Modal>
       <Modal open={!!reason} title={reason?.status === 'rejected' ? 'Reject booking' : 'Cancel booking'} okText="Confirm" okButtonProps={{ danger: true, disabled: !text }} onCancel={() => setReason(null)} onOk={async () => { await act(reason!.status, text); setReason(null); }}>
         <Typography.Paragraph>The customer is told the reason by WhatsApp, SMS and email. Held seats go back on sale.</Typography.Paragraph>
         <Input.TextArea rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder="Reason" />
