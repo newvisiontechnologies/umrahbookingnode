@@ -29,7 +29,7 @@ const fareSchema = new Schema(
   {
     type: { type: String, enum: PASSENGER_TYPES, required: true },
     costPkr: { type: Number, min: 0 },
-    price: { type: tieredPriceSchema },
+    price: { type: tieredPriceSchema, required: false },
   },
   { _id: false },
 );
@@ -52,7 +52,9 @@ const ticketSchema = new Schema(
     departAt: { type: Date, index: true },
     durationDays: Number,
     sector: { type: String, index: true },
-    status: { type: String, enum: ['pending_pricing', 'published', 'cost_changed'], default: 'published' },
+    /** Vendor tickets wait as pending_pricing until staff set selling fares and publish. */
+    status: { type: String, enum: ['pending_pricing', 'published', 'cost_changed'], default: 'published', index: true },
+    costHistory: [new Schema({ fares: Schema.Types.Mixed, at: { type: Date, default: Date.now } }, { _id: false })],
     active: { type: Boolean, default: true },
   },
   { timestamps: true },

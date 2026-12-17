@@ -25,7 +25,7 @@ export function roomConfigOf(hotel: HotelLike): HotelRoomConfig {
 
 /** Published season rates for some hotels, by hotel id. */
 export async function ratePeriodsFor(hotelIds: (string | Types.ObjectId)[]): Promise<Map<string, RatePeriod[]>> {
-  const rows = await HotelRateModel.find({ hotel: { $in: hotelIds }, status: 'published' }).sort({ from: 1 }).lean();
+  const rows = await HotelRateModel.find({ hotel: { $in: hotelIds }, status: { $in: ['published', 'cost_changed'] } }).sort({ from: 1 }).lean();
   const map = new Map<string, RatePeriod[]>();
   for (const r of rows) {
     if (!r.fullRoomSar) continue;

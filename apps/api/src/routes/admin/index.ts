@@ -5,6 +5,7 @@ import { packagesRouter } from './packages.js';
 import { operationsRouter } from './operations.js';
 import { settingsRouter } from './settings.js';
 import { documentsRouter } from './documents.js';
+import { vendorsRouter } from './vendors.js';
 import path from 'node:path';
 import { config } from '../../config.js';
 import { requireStaff } from '../../lib/auth.js';
@@ -17,6 +18,7 @@ adminRouter.use('/packages', packagesRouter);
 adminRouter.use('/', operationsRouter);
 adminRouter.use('/', settingsRouter);
 adminRouter.use('/', documentsRouter);
+adminRouter.use('/', vendorsRouter);
 
 /** Private uploads (receipts, passports, agent documents), opened only by staff. */
 adminRouter.get('/files/:folder/:name', requireStaff('bookings'), (req, res, next) => {

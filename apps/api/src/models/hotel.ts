@@ -47,9 +47,17 @@ const hotelRateSchema = new Schema(
     from: { type: String, required: true },
     to: { type: String, required: true },
     costSar: { type: Number, min: 0 },
+    /** Every change of the vendor's cost, with when it was made. */
+    costHistory: [new Schema({ costSar: Number, at: { type: Date, default: Date.now } }, { _id: false })],
     fullRoomSar: { type: tieredPriceSchema },
-    /** Vendor rates wait as pending_pricing until staff set selling rates and publish. */
-    status: { type: String, enum: ['pending_pricing', 'published', 'cost_changed', 'not_chosen'], default: 'published', index: true },
+    /**
+     * offered: a vendor's rate, waiting in Rate comparison.
+     * pending_pricing: chosen by staff, waiting for selling rates.
+     * published: on sale. cost_changed: on sale, but the vendor changed the cost since.
+     * not_chosen: another vendor's rate was chosen for these dates.
+     */
+    status: { type: String, enum: ['offered', 'pending_pricing', 'published', 'cost_changed', 'not_chosen'], default: 'published', index: true },
+    publishedAt: Date,
   },
   { timestamps: true },
 );

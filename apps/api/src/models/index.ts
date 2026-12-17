@@ -8,3 +8,4 @@ export * from './package.js';
 export * from './booking.js';
 export * from './logs.js';
 export * from './voucher.js';
+export * from './vendor.js';

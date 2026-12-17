@@ -1,7 +1,7 @@
 import type { StaffRole } from '@umrah/shared';
 
 /** Areas of the dashboard (spec: Staff roles and permissions). */
-export type Area = 'catalog' | 'rates' | 'bookings' | 'payments' | 'operations' | 'agents' | 'hajj' | 'content' | 'reports' | 'admin';
+export type Area = 'catalog' | 'rates' | 'bookings' | 'payments' | 'operations' | 'agents' | 'hajj' | 'content' | 'reports' | 'vendors' | 'admin';
 export type Access = 'full' | 'view' | 'none';
 
 const F: Access = 'full';
@@ -18,6 +18,7 @@ export const PERMISSIONS: Record<Area, Record<StaffRole, Access>> = {
   hajj: { super_admin: F, sales: F, accounts: N, operations: V, content: N },
   content: { super_admin: F, sales: N, accounts: N, operations: N, content: F },
   reports: { super_admin: F, sales: V, accounts: F, operations: V, content: N },
+  vendors: { super_admin: F, sales: N, accounts: F, operations: V, content: N },
   admin: { super_admin: F, sales: N, accounts: N, operations: N, content: N },
 };
 

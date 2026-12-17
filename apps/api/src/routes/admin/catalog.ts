@@ -81,7 +81,7 @@ catalogRouter.post('/hotels/:id/rates', ah(async (req, res) => {
   if (body.to < body.from) throw badRequest('To date must be after From date');
   const hotelId = objectId.parse(req.params.id);
   if (!(await HotelModel.exists({ _id: hotelId }))) throw notFound('Hotel');
-  const overlap = await HotelRateModel.exists({ hotel: hotelId, status: 'published', from: { $lte: body.to }, to: { $gte: body.from } });
+  const overlap = await HotelRateModel.exists({ hotel: hotelId, status: { $in: ['published', 'cost_changed'] }, from: { $lte: body.to }, to: { $gte: body.from } });
   if (overlap) throw badRequest('These dates overlap another published season for this hotel');
   const rate = await HotelRateModel.create({ hotel: hotelId, ...body, status: 'published' });
   await audit(req, 'create', 'hotel_rate', rate._id, undefined, body);

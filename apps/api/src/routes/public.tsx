@@ -158,14 +158,14 @@ function seoFor(x: { seo?: { metaTitle?: string | null; metaDescription?: string
 // ------------------------------------------------------------------ Tickets
 
 publicRouter.get('/tickets/sectors', ah(async (_req, res) => {
-  const sectors = await TicketModel.distinct('sector', { active: true, status: 'published', seatsLeft: { $gt: 0 }, departAt: { $gte: new Date() } });
-  const airlines = await AirlineModel.find({ active: true, _id: { $in: await TicketModel.distinct('airline', { active: true, status: 'published' }) } }, 'name code logo').lean();
+  const sectors = await TicketModel.distinct('sector', { active: true, status: { $in: ['published', 'cost_changed'] }, seatsLeft: { $gt: 0 }, departAt: { $gte: new Date() } });
+  const airlines = await AirlineModel.find({ active: true, _id: { $in: await TicketModel.distinct('airline', { active: true, status: { $in: ['published', 'cost_changed'] } }) } }, 'name code logo').lean();
   res.json({ sectors: sectors.sort(), airlines });
 }));
 
 publicRouter.get('/tickets', ah(async (req, res) => {
   const q = z.object({ sector: z.string().optional(), date: day.optional(), airline: z.string().optional(), days: z.coerce.number().int().optional() }).parse(req.query);
-  const filter: Record<string, unknown> = { active: true, status: 'published', seatsLeft: { $gt: 0 }, departAt: { $gte: new Date() } };
+  const filter: Record<string, unknown> = { active: true, status: { $in: ['published', 'cost_changed'] }, seatsLeft: { $gt: 0 }, departAt: { $gte: new Date() } };
   if (q.sector) filter.sector = { $regex: `^${q.sector.toUpperCase().replace(/[^A-Z-]/g, '')}` };
   if (q.days) filter.durationDays = q.days;
   if (q.airline) {
@@ -188,7 +188,7 @@ publicRouter.get('/tickets', ah(async (req, res) => {
 }));
 
 publicRouter.get('/tickets/:id', ah(async (req, res) => {
-  const t = await TicketModel.findOne({ _id: objectId.parse(req.params.id), active: true, status: 'published' }, '-fares.costPkr -vendor').populate('airline', 'name code logo').lean();
+  const t = await TicketModel.findOne({ _id: objectId.parse(req.params.id), active: true, status: { $in: ['published', 'cost_changed'] } }, '-fares.costPkr -vendor').populate('airline', 'name code logo').lean();
   if (!t) throw notFound('Ticket');
   const packages = await PackageModel.find({ ticket: t._id, status: 'published' }, 'title slug category prices.fromPkr').lean();
   res.json({ ticket: { ...t, fares: ticketFares(t, audienceOf(req)) }, packages });

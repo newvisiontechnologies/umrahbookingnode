@@ -258,6 +258,63 @@ d('Umrah booking API', async () => {
     expect(await balanceReminders()).toBe(0);
   });
 
+  it('partners enter costs; staff compare, price and publish; confirmed bookings fill the partner ledger', async () => {
+    const mk = (name: string, mobile: string) => request(app).post('/v1/admin/vendors').set(admin()).send({ companyName: name, contactPerson: 'Rep', mobile, password: 'partner-pass-1', supplies: { hotels: true, tickets: true, visa: true } });
+    const v1 = await mk('Al Noor Travel', '03110000001');
+    expect(v1.status).toBe(201);
+    await mk('Haramain Hotels', '03110000002');
+    const login = async (m: string) => (await request(app).post('/v1/auth/login').send({ login: m, password: 'partner-pass-1' })).body.token as string;
+    const p1 = { Authorization: `Bearer ${await login('03110000001')}` };
+    const p2 = { Authorization: `Bearer ${await login('03110000002')}` };
+    expect((await request(app).get('/v1/partner/me').set(p1)).body.greeting).toBe('Welcome, partner');
+    expect((await request(app).get('/v1/admin/bookings').set(p1)).status).toBe(403);
+
+    await request(app).post('/v1/partner/rates').set(p1).send({ hotelId: ids.madinah, from: '2027-04-01', to: '2027-04-30', costSar: 60 }).expect(201);
+    await request(app).post('/v1/partner/rates').set(p2).send({ hotelId: ids.madinah, from: '2027-04-10', to: '2027-04-30', costSar: 55 }).expect(201);
+    const cmp = await request(app).get('/v1/admin/rate-comparison').set(admin()).query({ hotel: ids.madinah });
+    expect(cmp.body.groups).toHaveLength(1);
+    expect(cmp.body.groups[0].lowestCostSar).toBe(55);
+    const pick = cmp.body.groups[0].rates.find((r: { costSar: number }) => r.costSar === 60);
+    await request(app).post(`/v1/admin/vendor-rates/${pick._id}/choose`).set(admin()).expect(200);
+    const pend = await request(app).get('/v1/admin/pending-pricing').set(admin());
+    expect(pend.body.rates).toHaveLength(1);
+    await request(app).post(`/v1/admin/vendor-rates/${pick._id}/publish`).set(admin()).send({ fullRoomSar: { customer: 90, agent: 85 } }).expect(200);
+    const mine = await request(app).get('/v1/partner/hotels').set(p1);
+    expect(JSON.stringify(mine.body)).not.toContain('fullRoomSar');
+    await request(app).patch(`/v1/partner/rates/${pick._id}`).set(p1).send({ costSar: 65 }).expect(200);
+    expect((await M.HotelRateModel.findById(pick._id))!.status).toBe('cost_changed');
+
+    const air = await M.AirlineModel.findOne().lean();
+    const tk = await request(app).post('/v1/partner/tickets').set(p1).send({
+      airline: String(air!._id), seatsTotal: 10, baggage: '2 × 23 kg',
+      legs: [
+        { direction: 'out', flightNo: 'SV701', from: 'LHE', to: 'JED', departAt: '2027-04-01T04:00:00+05:00', arriveAt: '2027-04-01T07:00:00+03:00' },
+        { direction: 'return', flightNo: 'SV702', from: 'JED', to: 'LHE', departAt: '2027-04-15T18:00:00+03:00', arriveAt: '2027-04-16T02:00:00+05:00' },
+      ],
+      costPkr: { adult: 120000, child: 100000, infant: 25000 },
+    });
+    expect(tk.status).toBe(201);
+    expect((await request(app).get(`/v1/tickets/${tk.body.ticket._id}`)).status).toBe(404);
+    await request(app).post(`/v1/admin/vendor-tickets/${tk.body.ticket._id}/publish`).set(admin()).send({ fares: { adult: { customer: 140000, agent: 135000 }, child: { customer: 120000, agent: 115000 }, infant: { customer: 30000, agent: 30000 } } }).expect(200);
+
+    const bk = await request(app).post('/v1/me/bookings').set(cust()).send({ type: 'ticket', ticketId: tk.body.ticket._id, travellers: { adults: 1 }, travellerList: [{ name: 'Ali Khan', type: 'adult', passportNo: 'AB1234567' }] });
+    expect(bk.status).toBe(201);
+    await request(app).post(`/v1/admin/bookings/${bk.body.booking._id}/status`).set(admin()).send({ status: 'accepted' }).expect(200);
+    await request(app).post(`/v1/admin/bookings/${bk.body.booking._id}/payments`).set(admin()).field('amountPkr', '140000').field('method', 'cash').expect(201);
+    const led = await request(app).get(`/v1/admin/vendors/${v1.body.vendor._id}/ledger`).set(admin());
+    expect(led.body.summary.owedPkr).toBe(120000);
+    await request(app).post(`/v1/admin/vendors/${v1.body.vendor._id}/payments`).set(admin()).field('date', '2027-01-02').field('amountPkr', '50000').field('method', 'bank_transfer').expect(201);
+    const st = await request(app).get('/v1/partner/statement').set(p1);
+    expect(st.body.summary.balancePkr).toBe(70000);
+    const pnl = await request(app).get('/v1/partner/bookings/passengers').set(p1);
+    expect(pnl.body.rows[0].name).toBe('Ali Khan');
+    const xl = await request(app).get('/v1/partner/statement?format=xlsx').set(p1);
+    expect(xl.headers['content-type']).toContain('spreadsheetml');
+    const pdf = await request(app).get('/v1/partner/bookings/passengers?format=pdf').set(p1);
+    expect(pdf.headers['content-type']).toContain('pdf');
+    expect((await request(app).get('/v1/partner/statement').set(p2)).body.summary.owedPkr).toBe(0);
+  });
+
   it('every staff action is logged', async () => {
     const r = await request(app).get('/v1/admin/activity').set(admin());
     expect(r.body.activity.length).toBeGreaterThan(5);

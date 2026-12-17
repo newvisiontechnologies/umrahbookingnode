@@ -11,6 +11,8 @@ const visaPriceSchema = new Schema(
     cost: { type: Number, min: 0 },
     price: { type: tieredPriceSchema, required: true },
     active: { type: Boolean, default: true },
+    /** The chosen vendor changed their cost since staff last reviewed this price. */
+    costChanged: { type: Boolean, default: false },
   },
   { timestamps: true },
 );

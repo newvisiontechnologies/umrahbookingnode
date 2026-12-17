@@ -21,6 +21,7 @@ import { notify } from '../lib/notify.js';
 import type { AuthUser } from '../lib/auth.js';
 import { buildQuote, ticketFares, type QuoteRequest } from './quote.js';
 import { hotelOptions, validateChoice } from './hotels.js';
+import { lockCosts } from './vendors.js';
 
 export interface TravellerInput {
   name: string;
@@ -64,7 +65,7 @@ async function priceBooking(input: BookingInput, audience: Audience) {
   switch (input.type) {
     case 'ticket': {
       const ticket = await TicketModel.findById(input.ticketId).lean();
-      if (!ticket || !ticket.active || ticket.status !== 'published') throw notFound('Ticket');
+      if (!ticket || !ticket.active || !['published', 'cost_changed'].includes(ticket.status)) throw notFound('Ticket');
       const f = ticketFares(ticket, audience);
       const t = input.travellers;
       const total = t.adults * f.adult + (t.childrenWithBed + t.childrenNoBed) * f.child + t.infants * f.infant;
@@ -223,7 +224,7 @@ export async function changeStatus(bookingId: string, to: BookingStatus, by: str
 
 /** Staff verify an uploaded receipt; enough paid on an accepted booking confirms it. */
 export async function verifyPayment(paymentId: string, by: string) {
-  return withTxn(async (session) => {
+  const r = await withTxn(async (session) => {
     const p = await PaymentModel.findById(paymentId).session(session);
     if (!p) throw notFound('Payment');
     if (p.status !== 'uploaded') throw badRequest(`Payment is already ${p.status}`);
@@ -244,6 +245,8 @@ export async function verifyPayment(paymentId: string, by: string) {
     await notify('payment_verified', { mobile: b.contact?.mobile ?? undefined, email: b.contact?.email ?? undefined, userId: String(b.user) }, { ref: b.ref, amountPkr: p.amountPkr, balancePkr: b.totalPkr - b.paidPkr });
     return { payment: p, booking: b };
   });
+  if (r.booking.status === 'confirmed') await lockCosts(r.booking._id);
+  return r;
 }
 
 /** Release seats whose hold time passed with no receipt; the booking expires. */

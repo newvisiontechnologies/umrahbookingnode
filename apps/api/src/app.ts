@@ -7,6 +7,7 @@ import { authRouter } from './routes/auth.js';
 import { publicRouter } from './routes/public.js';
 import { accountRouter } from './routes/account.js';
 import { adminRouter } from './routes/admin/index.js';
+import { partnerRouter } from './routes/partner.js';
 
 export function createApp() {
   const app = express();
@@ -20,6 +21,7 @@ export function createApp() {
   app.use('/v1', publicRouter);
   app.use('/v1/me', accountRouter);
   app.use('/v1/admin', adminRouter);
+  app.use('/v1/partner', partnerRouter);
 
   app.use((_req, res) => res.status(404).json({ error: 'Not found' }));
   app.use(errorHandler);
