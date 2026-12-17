@@ -1,0 +1,30 @@
+name: CI
+on:
+  push:
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      mongo:
+        image: mongo:7
+        ports: ["27017:27017"]
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping:1})'"
+          --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run build
+      - run: npm test -w @umrah/shared
+      # Transactions need a replica set; the service runs a standalone server,
+      # so start a one-node replica set in a second container for the API tests.
+      - run: |
+          docker run -d --name rs -p 27018:27017 mongo:7 --replSet rs0 --bind_ip_all
+          for i in $(seq 1 30); do docker exec rs mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"localhost:27017"}]}).ok' && break || sleep 2; done
+          sleep 3
+      - run: npm test -w @umrah/api
+        env:
+          MONGODB_TEST_URI: mongodb://localhost:27018/umrah_test?replicaSet=rs0&directConnection=true

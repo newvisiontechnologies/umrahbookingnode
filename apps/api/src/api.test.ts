@@ -1,0 +1,198 @@
+/**
+ * End-to-end API tests against a real MongoDB replica set (transactions need one).
+ * Set MONGODB_TEST_URI, e.g. mongodb://localhost:27017/umrah_test?replicaSet=rs0
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import request from 'supertest';
+import mongoose from 'mongoose';
+import bcrypt from 'bcryptjs';
+import path from 'node:path';
+import fs from 'node:fs';
+import os from 'node:os';
+
+const uri = process.env.MONGODB_TEST_URI;
+process.env.NODE_ENV = 'test';
+process.env.UPLOAD_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'umrah-uploads-'));
+
+const d = describe.skipIf(!uri);
+
+d('Umrah booking API', async () => {
+  const { createApp } = await import('./app.js');
+  const { connectDb } = await import('./db.js');
+  const M = await import('./models/index.js');
+  const { expireHolds } = await import('./services/bookings.js');
+  const app = createApp();
+  let staffToken = '';
+  let customerToken = '';
+  const ids: Record<string, string> = {};
+
+  beforeAll(async () => {
+    await connectDb(uri!);
+    await mongoose.connection.dropDatabase();
+    await Promise.all(Object.values(mongoose.models).map((m) => m.createCollection().then(() => m.syncIndexes())));
+    await M.UserModel.create({ name: 'Admin', mobile: '+923000000001', type: 'staff', role: 'super_admin', passwordHash: await bcrypt.hash('admin-pass-123', 8) });
+    await M.UserModel.create({ name: 'Content', mobile: '+923000000002', type: 'staff', role: 'content', passwordHash: await bcrypt.hash('content-pass-1', 8) });
+    await M.SettingsModel.create({ key: 'main', sarToPkr: 75 });
+  });
+  afterAll(async () => {
+    await mongoose.disconnect();
+  });
+
+  const admin = () => ({ Authorization: `Bearer ${staffToken}` });
+  const cust = () => ({ Authorization: `Bearer ${customerToken}` });
+
+  it('staff log in with a password', async () => {
+    const r = await request(app).post('/v1/auth/login').send({ login: '03000000001', password: 'admin-pass-123' });
+    expect(r.status).toBe(200);
+    staffToken = r.body.token;
+  });
+
+  it('a Content role cannot change prices', async () => {
+    const t = (await request(app).post('/v1/auth/login').send({ login: '03000000002', password: 'content-pass-1' })).body.token;
+    const r = await request(app).post('/v1/admin/catalog/hotels').set('Authorization', `Bearer ${t}`).send({ name: 'X', city: 'makkah', stars: 3 });
+    expect(r.status).toBe(403);
+  });
+
+  it('admin adds hotels with season rates and sees the live breakdown', async () => {
+    const mk = await request(app).post('/v1/admin/catalog/hotels').set(admin()).send({ name: 'Swissotel Makkah', city: 'makkah', stars: 5, distanceM: 150 });
+    expect(mk.status).toBe(201);
+    expect(mk.body.hotel.slug).toBe('swissotel-makkah');
+    ids.makkah = mk.body.hotel._id;
+    const md = await request(app).post('/v1/admin/catalog/hotels').set(admin()).send({ name: 'Saif Al Majd', city: 'madinah', stars: 3, distanceM: 400 });
+    ids.madinah = md.body.hotel._id;
+
+    expect((await request(app).post(`/v1/admin/catalog/hotels/${ids.makkah}/rates`).set(admin()).send({ from: '2027-01-01', to: '2027-03-31', fullRoomSar: { customer: 100, agent: 90 } })).status).toBe(201);
+    expect((await request(app).post(`/v1/admin/catalog/hotels/${ids.madinah}/rates`).set(admin()).send({ from: '2027-01-01', to: '2027-03-31', fullRoomSar: { customer: 80, agent: 70 } })).status).toBe(201);
+    const overlap = await request(app).post(`/v1/admin/catalog/hotels/${ids.makkah}/rates`).set(admin()).send({ from: '2027-03-01', to: '2027-04-30', fullRoomSar: { customer: 1, agent: 1 } });
+    expect(overlap.status).toBe(400);
+
+    const b = await request(app).get(`/v1/admin/catalog/hotels/${ids.makkah}/breakdown?fullRoomSar=100`).set(admin());
+    expect(b.body.breakdown.map((x: { perPersonSar: number }) => x.perPersonSar.toFixed(2))).toEqual(['20.00', '25.00', '33.33', '50.00']);
+  });
+
+  it('admin adds a group ticket and visa prices', async () => {
+    const air = await request(app).post('/v1/admin/catalog/airlines').set(admin()).send({ name: 'Saudia', code: 'SV' });
+    const t = await request(app).post('/v1/admin/catalog/tickets').set(admin()).send({
+      airline: air.body.airline._id,
+      legs: [
+        { direction: 'out', flightNo: 'SV727', from: 'ISB', to: 'JED', departAt: '2027-01-05T03:40:00+05:00', arriveAt: '2027-01-05T07:10:00+03:00' },
+        { direction: 'return', flightNo: 'SV726', from: 'JED', to: 'ISB', departAt: '2027-01-20T18:15:00+03:00', arriveAt: '2027-01-21T02:30:00+05:00' },
+      ],
+      fares: [
+        { type: 'adult', costPkr: 140000, price: { customer: 150000, agent: 145000 } },
+        { type: 'child', price: { customer: 120000, agent: 115000 } },
+        { type: 'infant', price: { customer: 30000, agent: 30000 } },
+      ],
+      seatsTotal: 5,
+    });
+    expect(t.status).toBe(201);
+    expect(t.body.ticket.sector).toBe('ISB-JED');
+    ids.ticket = t.body.ticket._id;
+    for (const [type, sar] of [['adult', 500], ['child', 400], ['infant', 300]] as const) {
+      await request(app).put('/v1/admin/catalog/visa-prices').set(admin()).send({ visaType: 'with_bus', passengerType: type, currency: 'SAR', price: { customer: sar, agent: sar - 20 } });
+    }
+  });
+
+  it('Create Package fills travel details and calculates the spec prices', async () => {
+    const r = await request(app).post('/v1/admin/packages').set(admin()).send({
+      title: '15 Days 5 Star Islamabad', category: '5-star', visaType: 'with_bus', ticket: ids.ticket,
+      stays: [{ city: 'makkah', hotel: ids.makkah, nights: 10 }],
+    });
+    expect(r.status).toBe(201);
+    expect(r.body.remainingNights).toBe(5);
+    ids.package = r.body.package._id;
+    const pub = await request(app).post(`/v1/admin/packages/${ids.package}/status`).set(admin()).send({ status: 'published' });
+    expect(pub.status).toBe(400);
+
+    const u = await request(app).patch(`/v1/admin/packages/${ids.package}`).set(admin()).send({
+      stays: [{ city: 'makkah', hotel: ids.makkah, nights: 10 }, { city: 'madinah', hotel: ids.madinah, nights: 5 }],
+    });
+    expect(u.body.remainingNights).toBe(0);
+    expect(u.body.package.prices.customer.map((c: { pricePkr: number }) => c.pricePkr)).toEqual([208500, 213800, 222500, 240000]);
+    expect((await request(app).post(`/v1/admin/packages/${ids.package}/status`).set(admin()).send({ status: 'published' })).status).toBe(200);
+  });
+
+  it('the public site lists hotels, packages and tickets in PKR', async () => {
+    const h = await request(app).get('/v1/hotels?city=makkah');
+    expect(h.body.hotels[0].fromSar).toBe(20);
+    const p = await request(app).get('/v1/packages');
+    expect(p.body.packages[0].prices.fromPkr).toBe(208500);
+    expect(p.body.packages[0].prices.rateCards).toHaveLength(4);
+    const t = await request(app).get('/v1/tickets?sector=ISB-JED');
+    expect(t.body.tickets).toHaveLength(1);
+    expect(t.body.tickets[0].fares.adult).toBe(150000);
+    expect(t.body.tickets[0].fares.costPkr).toBeUndefined();
+  });
+
+  it('hotel-only options for 2 persons are Sharing and Double', async () => {
+    const r = await request(app).get(`/v1/hotels/${ids.makkah}/options?checkIn=2027-01-10&checkOut=2027-01-11&adults=2`);
+    expect(r.body.options.map((o: { label: string; totalSar: number }) => [o.label, o.totalSar])).toEqual([['Sharing (2 beds)', 40], ['Double (full room)', 100]]);
+  });
+
+  it('the calculator quotes a custom package', async () => {
+    const r = await request(app).post('/v1/calculator/quote').send({
+      ticketId: ids.ticket,
+      travellers: { adults: 2 },
+      stays: [{ city: 'makkah', hotelId: ids.makkah, nights: 10 }, { city: 'madinah', hotelId: ids.madinah, nights: 5, choice: { kind: 'sharing' } }],
+    });
+    expect(r.status).toBe(200);
+    expect(r.body.rateCards[3].pricePkr).toBe(240000);
+    expect(r.body.stays[1].checkIn).toBe('2027-01-15');
+    expect(r.body.group).toBeUndefined();
+  });
+
+  it('customers log in with a mobile code', async () => {
+    const a = await request(app).post('/v1/auth/otp/request').send({ mobile: '0300 1234567' });
+    expect(a.body.devCode).toHaveLength(6);
+    const bad = await request(app).post('/v1/auth/otp/verify').send({ mobile: '03001234567', code: '000000' });
+    expect(bad.status).toBe(401);
+    const ok = await request(app).post('/v1/auth/otp/verify').send({ mobile: '03001234567', code: a.body.devCode, name: 'Ali' });
+    expect(ok.status).toBe(200);
+    customerToken = ok.body.token;
+  });
+
+  it('booking a package holds seats; accept, receipt and verify confirm it', async () => {
+    const r = await request(app).post('/v1/me/bookings').set(cust()).send({ type: 'package', packageId: ids.package, travellers: { adults: 2 }, choice: { kind: 'rooms', rooms: [{ size: 2, count: 1 }] } });
+    expect(r.status).toBe(201);
+    const b = r.body.booking;
+    expect(b.status).toBe('pending');
+    expect(b.totalPkr).toBe(480000);
+    expect(b.minAdvancePkr).toBe(144000);
+    ids.booking = b._id;
+    expect((await M.TicketModel.findById(ids.ticket))!.seatsLeft).toBe(3);
+
+    expect((await request(app).post(`/v1/admin/bookings/${ids.booking}/status`).set(admin()).send({ status: 'accepted' })).status).toBe(200);
+    const pay = await request(app).post(`/v1/me/bookings/${ids.booking}/payments`).set(cust()).field('amountPkr', '200000').attach('receipt', Buffer.from('%PDF-1.4 test'), { filename: 'r.pdf', contentType: 'application/pdf' });
+    expect(pay.status).toBe(201);
+    const v = await request(app).post(`/v1/admin/payments/${pay.body.payment._id}/verify`).set(admin());
+    expect(v.status).toBe(200);
+    expect(v.body.booking.status).toBe('confirmed');
+    const mine = await request(app).get(`/v1/me/bookings/${ids.booking}`).set(cust());
+    expect(mine.body.booking.balancePkr).toBe(280000);
+  });
+
+  it('a seat is never sold twice', async () => {
+    const tries = await Promise.all([1, 2].map(() => request(app).post('/v1/me/bookings').set(cust()).send({ type: 'ticket', ticketId: ids.ticket, travellers: { adults: 2 } })));
+    expect(tries.map((t) => t.status).sort()).toEqual([201, 409]);
+    expect((await M.TicketModel.findById(ids.ticket))!.seatsLeft).toBe(1);
+  });
+
+  it('an unpaid hold expires and the seats return', async () => {
+    await M.SeatHoldModel.updateMany({ status: 'held' }, { heldUntil: new Date(Date.now() - 1000) });
+    expect(await expireHolds()).toBe(1);
+    expect((await M.TicketModel.findById(ids.ticket))!.seatsLeft).toBe(3);
+  });
+
+  it('changing the SAR rate reprices packages but not bookings', async () => {
+    await request(app).patch('/v1/admin/settings').set(admin()).send({ sarToPkr: 80 });
+    const p = await M.PackageModel.findById(ids.package).lean();
+    expect(p!.prices!.fromPkr).toBe(212400);
+    const b = await M.BookingModel.findById(ids.booking).lean();
+    expect(b!.totalPkr).toBe(480000);
+  });
+
+  it('every staff action is logged', async () => {
+    const r = await request(app).get('/v1/admin/activity').set(admin());
+    expect(r.body.activity.length).toBeGreaterThan(5);
+  });
+});

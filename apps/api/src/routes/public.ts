@@ -1,0 +1,192 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { occupancyBreakdown, type Audience } from '@umrah/shared';
+import { AirlineModel, BankAccountModel, ExtraModel, HotelModel, PackageModel, TicketModel, VehicleModel } from '../models/index.js';
+import { getSettings } from '../models/settings.js';
+import { ah, notFound } from '../lib/errors.js';
+import { audienceOf, optionalAuth } from '../lib/auth.js';
+import { day, objectId, quoteRequest, travellers } from '../lib/validate.js';
+import { currentFullRate, hotelOptions, ratePeriodsFor, roomConfigOf } from '../services/hotels.js';
+import { buildQuote, ticketFares } from '../services/quote.js';
+import { choiceStayCost } from '@umrah/shared';
+
+export const publicRouter = Router();
+publicRouter.use(optionalAuth);
+
+const distanceBand = (b?: string) =>
+  b === 'under300' ? { distanceM: { $lt: 300 } } : b === '300to700' ? { distanceM: { $gte: 300, $lte: 700 } } : b === 'over700' ? { distanceM: { $gt: 700 } } : b === 'shuttle' ? { shuttle: true } : {};
+
+publicRouter.get('/settings', ah(async (_req, res) => {
+  const s = await getSettings();
+  const banks = await BankAccountModel.find({ active: true }).lean();
+  res.json({ sarToPkr: s.sarToPkr, minAdvancePercent: s.minAdvancePercent, standardAdvancePercent: s.standardAdvancePercent, contact: s.contact, bankAccounts: banks });
+}));
+
+// ------------------------------------------------------------------ Hotels
+
+publicRouter.get('/hotels', ah(async (req, res) => {
+  const q = z.object({
+    city: z.enum(['makkah', 'madinah']).optional(),
+    stars: z.coerce.number().int().min(0).max(5).optional(),
+    distance: z.enum(['under300', '300to700', 'over700', 'shuttle']).optional(),
+    sort: z.enum(['nearest', 'stars', 'price']).default('nearest'),
+  }).parse(req.query);
+  const filter: Record<string, unknown> = { showOnWebsite: true, reviewStatus: 'approved', ...(q.city && { city: q.city }), ...(q.stars !== undefined && { stars: q.stars }), ...distanceBand(q.distance) };
+  const hotels = await HotelModel.find(filter, '-description').lean();
+  const periods = await ratePeriodsFor(hotels.map((h) => h._id));
+  const settings = await getSettings();
+  const audience = audienceOf(req);
+  const list = hotels.map((h) => {
+    const full = currentFullRate(periods.get(String(h._id)), audience);
+    const cfg = roomConfigOf(h);
+    const perPersonSar = full !== undefined ? full / (cfg.sharingPersons ?? Math.max(...cfg.roomSizes, 1)) : undefined;
+    return { ...h, fromSar: perPersonSar, fromPkr: perPersonSar !== undefined ? Math.round(perPersonSar * settings.sarToPkr) : undefined };
+  });
+  if (q.sort === 'nearest') list.sort((a, b) => (a.shuttle ? 1e9 : a.distanceM ?? 1e8) - (b.shuttle ? 1e9 : b.distanceM ?? 1e8));
+  if (q.sort === 'stars') list.sort((a, b) => (b.stars ?? 0) - (a.stars ?? 0));
+  if (q.sort === 'price') list.sort((a, b) => (a.fromSar ?? Infinity) - (b.fromSar ?? Infinity));
+  res.json({ hotels: list });
+}));
+
+/** Room options after the customer enters dates and persons (spec: Hotel-only booking). */
+publicRouter.get('/hotels/:id/options', ah(async (req, res) => {
+  const q = z.object({ checkIn: day, checkOut: day }).and(travellers).parse(req.query);
+  const id = objectId.parse(req.params.id);
+  const audience: Audience = audienceOf(req);
+  const beds = q.adults + q.childrenWithBed;
+  const o = await hotelOptions(id, q.checkIn, q.checkOut, beds, audience);
+  const settings = await getSettings();
+  const rates = o.rates.nights.map((n) => n.fullRoomSar);
+  res.json({
+    nights: o.nights,
+    missing: o.rates.missing,
+    options: o.rates.missing.length ? [] : o.options.map((opt) => {
+      const sar = choiceStayCost(opt.choice, beds, rates, o.cfg);
+      return { ...opt, totalSar: sar, totalPkr: Math.round(sar * settings.sarToPkr), perPersonPkr: Math.round((sar * settings.sarToPkr) / beds), perNightSar: sar / o.nights };
+    }),
+  });
+}));
+
+publicRouter.get('/hotels/:city/:slug', ah(async (req, res) => {
+  const hotel = await HotelModel.findOne({ city: String(req.params.city), slug: String(req.params.slug), showOnWebsite: true } as Record<string, unknown>).lean();
+  if (!hotel) throw notFound('Hotel');
+  const audience = audienceOf(req);
+  const periods = (await ratePeriodsFor([hotel._id])).get(String(hotel._id));
+  const full = currentFullRate(periods, audience);
+  const settings = await getSettings();
+  const [packages, nearby] = await Promise.all([
+    PackageModel.find({ status: 'published', 'stays.hotel': hotel._id }, 'title slug category prices.fromPkr durationDays departureCity').lean(),
+    HotelModel.find({ _id: { $ne: hotel._id }, city: hotel.city, showOnWebsite: true }, 'name slug city stars distanceM shuttle photos').sort({ distanceM: 1 }).limit(6).lean(),
+  ]);
+  res.json({
+    hotel,
+    rates: full !== undefined ? occupancyBreakdown(full, hotel.occupancies as never).map((r) => ({ ...r, perPersonPkr: Math.round(r.perPersonSar * settings.sarToPkr) })) : [],
+    packages,
+    nearby,
+    seo: seoFor(hotel),
+  });
+}));
+
+// ------------------------------------------------------------------ Packages
+
+publicRouter.get('/packages', ah(async (req, res) => {
+  const q = z.object({
+    category: z.enum(['economy', '3-star', '4-star', '5-star']).optional(),
+    city: z.string().toUpperCase().optional(),
+    days: z.coerce.number().int().optional(),
+    month: z.string().regex(/^\d{4}-\d{2}$/).optional(),
+    sort: z.enum(['price_asc', 'price_desc', 'newest']).default('price_asc'),
+  }).parse(req.query);
+  const filter: Record<string, unknown> = { status: 'published' };
+  if (q.category) filter.category = q.category;
+  if (q.city) filter.departureCity = q.city;
+  if (q.days) filter.durationDays = q.days;
+  if (q.month) filter.departDate = { $regex: `^${q.month}` };
+  const sort: Record<string, 1 | -1> = q.sort === 'newest' ? { createdAt: -1 } : { 'prices.fromPkr': q.sort === 'price_asc' ? 1 : -1 };
+  const pkgs = await PackageModel.find(filter).sort(sort).populate('stays.hotel', 'name city stars distanceM shuttle slug').lean();
+  const audience = audienceOf(req);
+  res.json({ packages: pkgs.map((p) => ({ ...p, prices: pricesFor(p.prices, audience) })) });
+}));
+
+publicRouter.get('/packages/:slug', ah(async (req, res) => {
+  const p = await PackageModel.findOne({ slug: String(req.params.slug), status: 'published' })
+    .populate('stays.hotel', 'name city stars distanceM shuttle slug photos address')
+    .populate({ path: 'ticket', populate: { path: 'airline', select: 'name code logo' } })
+    .populate('extras', 'name')
+    .lean();
+  if (!p) throw notFound('Package');
+  res.json({ package: { ...p, prices: pricesFor(p.prices, audienceOf(req)) }, seo: seoFor(p) });
+}));
+
+type Prices = { customer?: unknown; agent?: unknown; levels?: Record<string, unknown> | Map<string, unknown> | null; fromPkr?: number | null } | null | undefined;
+/** Only the price list this visitor may see. */
+function pricesFor(prices: Prices, audience: Audience) {
+  if (!prices) return undefined;
+  if (audience.kind === 'customer') return { rateCards: prices.customer, fromPkr: prices.fromPkr };
+  const levels = prices.levels instanceof Map ? Object.fromEntries(prices.levels) : prices.levels;
+  const cards = (audience.levelId && levels?.[audience.levelId]) || prices.agent;
+  return { rateCards: cards, publicRateCards: prices.customer, fromPkr: prices.fromPkr };
+}
+
+function seoFor(x: { seo?: { metaTitle?: string | null; metaDescription?: string | null } | null; name?: string; title?: string; city?: string; stars?: number | null }) {
+  const name = x.name ?? x.title ?? '';
+  return {
+    title: x.seo?.metaTitle || `${name}${x.city ? ` ${x.city === 'makkah' ? 'Makkah' : 'Madinah'}` : ''} | Umrahbooking.pk`,
+    description: x.seo?.metaDescription || `Book ${name}${x.stars ? `, ${x.stars}-star` : ''} for Umrah with Umrahbooking.pk. Prices in PKR, pay by bank transfer.`,
+  };
+}
+
+// ------------------------------------------------------------------ Tickets
+
+publicRouter.get('/tickets/sectors', ah(async (_req, res) => {
+  const sectors = await TicketModel.distinct('sector', { active: true, status: 'published', seatsLeft: { $gt: 0 }, departAt: { $gte: new Date() } });
+  const airlines = await AirlineModel.find({ active: true, _id: { $in: await TicketModel.distinct('airline', { active: true, status: 'published' }) } }, 'name code logo').lean();
+  res.json({ sectors: sectors.sort(), airlines });
+}));
+
+publicRouter.get('/tickets', ah(async (req, res) => {
+  const q = z.object({ sector: z.string().optional(), date: day.optional(), airline: z.string().optional(), days: z.coerce.number().int().optional() }).parse(req.query);
+  const filter: Record<string, unknown> = { active: true, status: 'published', seatsLeft: { $gt: 0 }, departAt: { $gte: new Date() } };
+  if (q.sector) filter.sector = { $regex: `^${q.sector.toUpperCase().replace(/[^A-Z-]/g, '')}` };
+  if (q.days) filter.durationDays = q.days;
+  if (q.airline) {
+    const a = await AirlineModel.findOne({ $or: [{ code: q.airline.toUpperCase() }, { name: new RegExp(`^${q.airline.replace(/[^\w ]/g, '')}$`, 'i') }] }).lean();
+    filter.airline = a?._id ?? null;
+  }
+  let nearest = false;
+  if (q.date) {
+    const start = new Date(`${q.date}T00:00:00Z`);
+    const exact = { ...filter, departAt: { $gte: start, $lt: new Date(start.getTime() + 86_400_000) } };
+    if (await TicketModel.exists(exact)) Object.assign(filter, exact);
+    else {
+      nearest = true;
+      filter.departAt = { $gte: new Date(start.getTime() - 3 * 86_400_000), $lt: new Date(start.getTime() + 4 * 86_400_000) };
+    }
+  }
+  const tickets = await TicketModel.find(filter, '-fares.costPkr -vendor').sort({ departAt: 1 }).populate('airline', 'name code logo').lean();
+  const audience = audienceOf(req);
+  res.json({ nearestDates: nearest, tickets: tickets.map((t) => ({ ...t, fares: ticketFares(t, audience) })) });
+}));
+
+publicRouter.get('/tickets/:id', ah(async (req, res) => {
+  const t = await TicketModel.findOne({ _id: objectId.parse(req.params.id), active: true, status: 'published' }, '-fares.costPkr -vendor').populate('airline', 'name code logo').lean();
+  if (!t) throw notFound('Ticket');
+  const packages = await PackageModel.find({ ticket: t._id, status: 'published' }, 'title slug category prices.fromPkr').lean();
+  res.json({ ticket: { ...t, fares: ticketFares(t, audienceOf(req)) }, packages });
+}));
+
+// ------------------------------------------------------------------ Calculator
+
+publicRouter.get('/calculator/options', ah(async (_req, res) => {
+  const [hotels, vehicles, extras] = await Promise.all([
+    HotelModel.find({ showOnWebsite: true, reviewStatus: 'approved' }, 'name city stars distanceM shuttle occupancies').sort({ city: 1, name: 1 }).lean(),
+    VehicleModel.find({ active: true }, 'name seats').lean(),
+    ExtraModel.find({ active: true, forCalculator: true }, 'name').lean(),
+  ]);
+  res.json({ hotels, vehicles, extras });
+}));
+
+publicRouter.post('/calculator/quote', ah(async (req, res) => {
+  const body = quoteRequest.parse(req.body);
+  res.json(await buildQuote(body as never, audienceOf(req)));
+}));

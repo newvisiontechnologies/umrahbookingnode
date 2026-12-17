@@ -1,0 +1,15 @@
+{
+  "name": "umrahbooking",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Hujjaj Umrah Booking portal: API, website, admin dashboard and mobile app",
+  "workspaces": ["packages/*", "apps/*"],
+  "scripts": {
+    "build": "npm run build -w @umrah/shared && npm run build -w @umrah/api",
+    "test": "npm test -w @umrah/shared && npm test -w @umrah/api",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "dev:api": "npm run dev -w @umrah/api",
+    "dev:web": "npm run dev -w @umrah/web"
+  },
+  "engines": { "node": ">=22" }
+}
