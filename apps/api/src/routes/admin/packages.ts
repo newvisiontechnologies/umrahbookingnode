@@ -35,6 +35,19 @@ packagesRouter.get('/:id', ah(async (req, res) => {
   res.json({ package: p });
 }));
 
+/** Live preview on Create Package: remaining nights, check-in dates and prices, nothing saved. */
+packagesRouter.post('/preview', ah(async (req, res) => {
+  const b = body.partial({ title: true, category: true }).parse(req.body);
+  const pkg = new PackageModel({ ...b, title: b.title ?? 'Preview', slug: 'preview', stays: b.stays.map((s, order) => ({ ...s, order })) });
+  const r = await computePackagePrices(pkg);
+  res.json({
+    ticket: r.ticket,
+    stays: r.schedule.stays.map((s) => ({ order: s.order, city: s.stay.city, nights: s.stay.nights, checkIn: s.checkIn, checkOut: s.checkOut })),
+    remainingNights: r.schedule.remaining, warnings: r.schedule.warnings, errors: r.schedule.errors, missingDates: r.missing,
+    prices: { customer: pkg.prices?.customer, agent: pkg.prices?.agent },
+  });
+}));
+
 /** Create Package: save as draft; travel details and prices fill in automatically. */
 packagesRouter.post('/', ah(async (req, res) => {
   const b = body.parse(req.body);

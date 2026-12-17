@@ -8,7 +8,7 @@ Android/iOS app. Built from the "Umrah booking detail node" specification.
 | Pricing engine (shared by all apps) | `packages/shared` | TypeScript | ✅ done, tested |
 | Backend API | `apps/api` | Node.js 22, Express 5, MongoDB (Mongoose) | 🟡 core done |
 | Website (mobile-first) | `apps/web` | Next.js 16 + Tailwind | 🟡 all 9 menu pages, login, My Account |
-| Staff dashboard | `apps/admin` | React + Refine | ⏳ |
+| Staff dashboard | `apps/admin` | React + Refine + Ant Design (Vite) | 🟡 home, bookings, payments, packages, hotels, tickets, services, agents, Hajj, settings |
 | Mobile app | `apps/mobile` | React Native (Expo) | ⏳ |
 
 ## Run locally
@@ -23,6 +23,7 @@ npm run dev:api                      # http://localhost:4000/health
 npm run seed:demo -w @umrah/api      # optional demo hotels, tickets, packages (never on live)
 cp apps/web/.env.example apps/web/.env.local
 npm run dev:web                      # http://localhost:3000
+npm run dev -w @umrah/admin          # http://localhost:5173 (staff login from npm run seed)
 ```
 
 ## Tests
@@ -48,8 +49,9 @@ the document can never drift apart.
 ## Deploy on Plesk (summary)
 
 - API: Plesk Node.js app, startup file `apps/api/dist/server.js`, after `npm run build`.
+- Staff dashboard: `npm run build -w @umrah/admin` makes static files in `apps/admin/dist`, served at admin.umrahbooking.pk (set `VITE_API_URL` at build time).
 - Website: `next build` makes `apps/web/.next/standalone`; Plesk Node.js app with startup file `server.js` from there.
 - Scheduled task every minute: `node apps/api/dist/jobs/run.js`.
 - MongoDB Atlas, with only the server IP allowed.
 
-Still to add: vendor (Partner) portal, vouchers and PDFs, reports, WhatsApp/SMS/email providers, staff dashboard UI and the mobile app. The logo in the header is a placeholder until the real logo files are added to `apps/web/public`.
+Still to add: vendor (Partner) portal, vouchers and PDFs, reports, WhatsApp/SMS/email providers, vendor (Partner) screens in the dashboard, reports, and the mobile app. The logo in the header is a placeholder until the real logo files are added to `apps/web/public`.

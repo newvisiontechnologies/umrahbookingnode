@@ -12,12 +12,11 @@ import { mobile } from '../lib/validate.js';
 
 export const authRouter = Router();
 
-// Login attempts are limited, to stop password and code guessing.
+// Login and code attempts are limited, to stop password and code guessing (not /me).
 const limiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: config.env === 'test' ? 10_000 : 20, standardHeaders: true, legacyHeaders: false });
-authRouter.use(limiter);
 
 /** Customers log in with their mobile number and a one-time code (SMS or WhatsApp). */
-authRouter.post('/otp/request', ah(async (req, res) => {
+authRouter.post('/otp/request', limiter, ah(async (req, res) => {
   const { mobile: m } = z.object({ mobile }).parse(req.body);
   const phone = normaliseMobile(m);
   const code = otpCode();
@@ -27,7 +26,7 @@ authRouter.post('/otp/request', ah(async (req, res) => {
   res.json({ sent: true, ...(config.isProd ? {} : { devCode: code }) });
 }));
 
-authRouter.post('/otp/verify', ah(async (req, res) => {
+authRouter.post('/otp/verify', limiter, ah(async (req, res) => {
   const body = z.object({ mobile, code: z.string().length(6), name: z.string().min(2).optional(), email: z.email().optional() }).parse(req.body);
   const phone = normaliseMobile(body.mobile);
   const otp = await OtpModel.findOne({ mobile: phone });
@@ -50,7 +49,7 @@ authRouter.post('/otp/verify', ah(async (req, res) => {
 }));
 
 /** Staff, agents and partners (vendors) log in with mobile or email and a password. */
-authRouter.post('/login', ah(async (req, res) => {
+authRouter.post('/login', limiter, ah(async (req, res) => {
   const body = z.object({ login: z.string().min(3), password: z.string().min(6) }).parse(req.body);
   const login = body.login.includes('@') ? { email: body.login.toLowerCase() } : { mobile: normaliseMobile(body.login) };
   const user = await UserModel.findOne(login).select('+passwordHash');
