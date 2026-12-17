@@ -1,0 +1,61 @@
+{
+  "expo": {
+    "name": "Umrahbooking.pk",
+    "slug": "umrahbooking",
+    "scheme": "umrahbooking",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#1B3A6B"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "pk.umrahbooking.app",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Take a photo of your bank receipt or passport.",
+        "NSPhotoLibraryUsageDescription": "Choose a photo of your bank receipt or passport."
+      }
+    },
+    "android": {
+      "package": "pk.umrahbooking.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#1B3A6B",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png"
+      },
+      "permissions": [
+        "CAMERA"
+      ],
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-sharing",
+      "expo-image",
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Take a photo of your bank receipt or passport.",
+          "photosPermission": "Choose a photo of your bank receipt or passport."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#1FA055"
+        }
+      ]
+    ],
+    "extra": {
+      "apiUrl": "https://api.umrahbooking.pk/v1",
+      "eas": {
+        "projectId": ""
+      }
+    }
+  }
+}
