@@ -21,8 +21,8 @@ workspaces) so React Native's pinned React version never clashes with the websit
 npm install
 docker compose up -d                 # MongoDB 7 replica set on localhost:27017
 cp apps/api/.env.example apps/api/.env
-npm run build -w @umrah/shared
-npm run seed -w @umrah/api           # settings, airlines, Super Admin
+npm run build                        # shared engine + API
+npm run seed -w @umrah/api           # settings, airlines, Super Admin (runs the built code)
 npm run dev:api                      # http://localhost:4000/health
 npm run seed:demo -w @umrah/api      # optional demo hotels, tickets, packages (never on live)
 cp apps/web/.env.example apps/web/.env.local
