@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
+import mongoose from 'mongoose';
 import { config } from './config.js';
 import { errorHandler } from './lib/errors.js';
 import { authRouter } from './routes/auth.js';
@@ -16,7 +17,8 @@ export function createApp() {
   app.use(cors({ origin: config.corsOrigins, credentials: true }));
   app.use(express.json({ limit: '1mb' }));
 
-  app.get('/health', (_req, res) => res.json({ ok: true }));
+  // Shows whether MongoDB is connected: database is 'connected' when the username and password work.
+  app.get('/health', (_req, res) => res.json({ ok: true, database: ['disconnected', 'connected', 'connecting', 'disconnecting'][mongoose.connection.readyState] ?? 'unknown' }));
   app.use('/v1/auth', authRouter);
   app.use('/v1', publicRouter);
   app.use('/v1/me', accountRouter);
