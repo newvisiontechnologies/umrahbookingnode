@@ -1,0 +1,8 @@
+# Staff dashboard and Partner Portal are one-page apps: send every unknown path to index.html (Apache / Plesk).
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteBase /
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteRule . /index.html [L]
+</IfModule>
