@@ -1,6 +1,6 @@
 /**
- * End-to-end API tests against a real MongoDB replica set (transactions need one).
- * Set MONGODB_TEST_URI, e.g. mongodb://localhost:27017/umrah_test?replicaSet=rs0
+ * End-to-end API tests against a real database: MongoDB (replica set) or MariaDB/MySQL.
+ * Set MONGODB_TEST_URI, e.g. mongodb://localhost:27017/umrah_test?replicaSet=rs0 or mysql://user:pw@localhost:3306/umrah_test
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';

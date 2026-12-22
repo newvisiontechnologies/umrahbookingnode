@@ -29,6 +29,26 @@ jobs:
         env:
           MONGODB_TEST_URI: mongodb://localhost:27018/umrah_test?replicaSet=rs0&directConnection=true
 
+  mariadb:
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:11
+        env: { MARIADB_ROOT_PASSWORD: root, MARIADB_DATABASE: umrah_test }
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run build
+      - run: npm test -w @umrah/api
+        env:
+          MONGODB_TEST_URI: mysql://root:root@127.0.0.1:3306/umrah_test
+
   mobile:
     runs-on: ubuntu-latest
     defaults:

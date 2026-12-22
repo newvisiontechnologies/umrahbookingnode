@@ -6,7 +6,7 @@ Android/iOS app. Built from the "Umrah booking detail node" specification.
 | Part | Folder | Stack | Status |
 |---|---|---|---|
 | Pricing engine (shared by all apps) | `packages/shared` | TypeScript | ✅ done, tested |
-| Backend API | `apps/api` | Node.js 22, Express 5, MongoDB (Mongoose) | ✅ done, 20 API tests |
+| Backend API | `apps/api` | Node.js 22+, Express 5, MariaDB/MySQL or MongoDB | ✅ done, 20 API tests |
 | Website (mobile-first) | `apps/web` | Next.js 16 + Tailwind | ✅ all 9 menu pages, login, My Account, voucher verify page |
 | Staff dashboard | `apps/admin` | React + Refine + Ant Design (Vite) | ✅ all screens incl. vouchers, vendors, reports, roles |
 | Partner (vendor) portal | `apps/admin` at `/partner` | same app, partner login | ✅ |
@@ -14,6 +14,14 @@ Android/iOS app. Built from the "Umrah booking detail node" specification.
 
 The mobile app has its own `package.json` and lock file (outside the npm
 workspaces) so React Native's pinned React version never clashes with the website's.
+
+## Database
+
+The API runs on **MariaDB or MySQL** (set `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`,
+`DB_PASSWORD`) or on **MongoDB** (set `MONGODB_URI`). The models are Mongoose schemas;
+on MariaDB/MySQL, `apps/api/src/sqlstore` stores each collection as a table of JSON
+documents and runs the same queries, updates, aggregations, unique keys and booking
+transactions there, so every route works the same on both. Tables are created on first start.
 
 ## Run locally
 
@@ -52,6 +60,7 @@ Store builds: set `extra.apiUrl` and `extra.eas.projectId` in `mobile/app.json`
 ```bash
 npm test -w @umrah/shared                                                   # pricing rules from the spec
 MONGODB_TEST_URI="mongodb://localhost:27017/umrah_test?replicaSet=rs0" npm test -w @umrah/api
+MONGODB_TEST_URI="mysql://user:password@localhost:3306/umrah_test" npm test -w @umrah/api   # same tests on MariaDB
 ```
 
 The pricing tests use the worked examples from the specification (package price
@@ -77,7 +86,7 @@ the document can never drift apart.
 - Staff dashboard: `npm run build -w @umrah/admin` makes static files in `apps/admin/dist`, served at admin.umrahbooking.pk (set `VITE_API_URL` at build time).
 - Website: `next build` makes `apps/web/.next/standalone`; Plesk Node.js app with startup file `server.js` from there.
 - Scheduled task every minute: `node apps/api/dist/jobs/run.js`.
-- MongoDB Atlas, with only the server IP allowed.
+- Database: the hosting's MariaDB/MySQL (Plesk *Databases*), or MongoDB Atlas.
 
 Before going live, fill in the provider settings in `apps/api/.env` (`WHATSAPP_PROVIDER`
 and Twilio or 360dialog keys, `SMS_URL`, `SMTP_*`, `EXPO_ACCESS_TOKEN`), set
